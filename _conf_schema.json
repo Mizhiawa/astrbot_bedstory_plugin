@@ -1,0 +1,209 @@
+{
+  "chat_provider_id": {
+    "description": "故事生成使用的 LLM Provider ID",
+    "type": "string",
+    "hint": "留空时每次动态复用 AstrBot 当前会话的默认对话模型；填入后优先使用指定 Provider（适合切到非推理对话模型省 Token）。",
+    "default": ""
+  },
+  "timezone": {
+    "description": "调度时区",
+    "type": "string",
+    "hint": "默认 Asia/Shanghai。精简 Docker 镜像缺少 tzdata 时会自动兜底为固定 UTC+8。",
+    "default": "Asia/Shanghai"
+  },
+  "default_send_time": {
+    "description": "默认每晚推送时间（HH:MM）",
+    "type": "string",
+    "hint": "新启用群组的默认计划时间；实际会在该时间基础上加每日拟人抖动（默认 -2~+5 分钟）。",
+    "default": "23:00"
+  },
+  "latest_send_time": {
+    "description": "绝对最晚截止时间（HH:MM）",
+    "type": "string",
+    "hint": "顺延不会越过该时间；重启补发时超过该时间则跳过当天。默认 23:50。",
+    "default": "23:50"
+  },
+  "allow_at_contributor": {
+    "description": "使用群友灵感时是否 @ 投喂者致谢",
+    "type": "bool",
+    "hint": "开启后引子消息会用 At 组件致谢；关闭时只写群昵称，不发 @。管理员可按群覆盖。",
+    "default": true
+  },
+  "mid_series_weight": {
+    "description": "中篇（2–3 节）基础权重",
+    "type": "float",
+    "hint": "默认 0.20（目标短篇 70%–80%、中篇 20%–30%）。实际概率还会叠加题材可展开度、灵感罐积压与周五/周六加成；中篇结束后至少间隔 1 篇短篇。",
+    "default": 0.2
+  },
+  "defer_enabled": {
+    "description": "启用活跃度防打扰顺延",
+    "type": "bool",
+    "hint": "开启后，到点时若最近窗口内消息数达到阈值，会顺延 10–12 分钟再检测；不会越过最晚截止时间。",
+    "default": true
+  },
+  "active_msg_threshold": {
+    "description": "顺延触发消息数阈值",
+    "type": "int",
+    "hint": "最近 active_window_seconds 秒内群消息达到或超过该条数时触发顺延。默认 6 条 / 3 分钟。",
+    "default": 6
+  },
+  "active_window_seconds": {
+    "description": "活跃度统计窗口（秒）",
+    "type": "int",
+    "hint": "仅在内存中保存消息时间戳，不保存任何聊天原文。默认 180 秒。",
+    "default": 180
+  },
+  "defer_min_minutes": {
+    "description": "单次顺延最短分钟数",
+    "type": "int",
+    "hint": "每次顺延随机取 [最短, 最长] 分钟。默认 10。",
+    "default": 10
+  },
+  "defer_max_minutes": {
+    "description": "单次顺延最长分钟数",
+    "type": "int",
+    "hint": "若顺延后的时间会越过最晚截止时间，则不再顺延并立即发送。默认 12。",
+    "default": 12
+  },
+  "schedule_jitter_min": {
+    "description": "每日拟人抖动最小值（分钟）",
+    "type": "int",
+    "hint": "每天为目标时间随机加一次偏移并持久化，重启不漂移。默认 -2。",
+    "default": -2
+  },
+  "schedule_jitter_max": {
+    "description": "每日拟人抖动最大值（分钟）",
+    "type": "int",
+    "hint": "默认 +5，即 23:00 档实际落在 22:58–23:05。",
+    "default": 5
+  },
+  "pregenerate_advance_minutes": {
+    "description": "提前预生成分钟数",
+    "type": "int",
+    "hint": "默认提前 15 分钟预生成（约 22:43–22:50）；连载中的第 2、3 节只读库，不调用 LLM。",
+    "default": 15
+  },
+  "send_gap_seconds": {
+    "description": "引子与合并转发之间的间隔（秒）",
+    "type": "float",
+    "hint": "默认 1.2 秒，可配 1.0–1.5，避免协议异步乱序导致合并转发先到。",
+    "default": 1.2
+  },
+  "llm_timeout_seconds": {
+    "description": "单次 LLM 调用超时（秒）",
+    "type": "int",
+    "hint": "默认 180 秒。",
+    "default": 180
+  },
+  "wish_max_length": {
+    "description": "单条灵感最大字数",
+    "type": "int",
+    "hint": "默认 30 字。",
+    "default": 30
+  },
+  "wish_daily_limit": {
+    "description": "每人每日许愿次数上限",
+    "type": "int",
+    "hint": "默认 2 次；连载期间也会照常收进灵感罐，不会拒收。",
+    "default": 2
+  },
+  "wish_sensitive_words": {
+    "description": "灵感自定义敏感词黑名单",
+    "type": "list",
+    "hint": "命中任一词的许愿会被温和拒绝；不区分大小写。",
+    "default": [],
+    "items": {
+      "type": "string"
+    }
+  },
+  "manual_story_enabled": {
+    "description": "是否允许群友用「来个故事」点播临时短篇",
+    "type": "bool",
+    "hint": "默认关闭，避免额外 Token 消耗；开启后按群冷却限频，且不写入每晚连载队列。",
+    "default": false
+  },
+  "manual_story_cooldown_minutes": {
+    "description": "「来个故事」冷却时间（分钟）",
+    "type": "int",
+    "hint": "同一群两次手动点播之间的最短间隔，默认 10 分钟。",
+    "default": 10
+  },
+  "extra_cliche_names": {
+    "description": "追加的 AI 味主角名黑名单",
+    "type": "list",
+    "hint": "会追加到内置黑名单（林晓、小星、艾莉丝、阿哲、小林、小狐狸等）之后，作为负向约束写入提示词。",
+    "default": [],
+    "items": {
+      "type": "string"
+    }
+  },
+  "extra_cliche_tropes": {
+    "description": "追加的 AI 味套路黑名单",
+    "type": "list",
+    "hint": "例如「失忆后重逢」「原来一切都是梦」，会追加到内置套路黑名单。",
+    "default": [],
+    "items": {
+      "type": "string"
+    }
+  },
+  "history_lookback_days": {
+    "description": "历史避雷库回看天数",
+    "type": "int",
+    "hint": "默认最近 14 天。",
+    "default": 14
+  },
+  "history_lookback_count": {
+    "description": "历史避雷库最多条数",
+    "type": "int",
+    "hint": "默认最近 15 篇。",
+    "default": 15
+  },
+  "bot_nickname": {
+    "description": "合并转发节点发送者昵称覆盖（可选）",
+    "type": "string",
+    "hint": "留空时通过 OneBot get_login_info 自动获取 Bot 昵称并缓存。",
+    "default": ""
+  },
+  "cleanup_time": {
+    "description": "每日低峰清理时间（HH:MM）",
+    "type": "string",
+    "hint": "默认 04:00（Asia/Shanghai）。插件启动时若距上次清理超过 24 小时也会补跑一次。",
+    "default": "04:00"
+  },
+  "retention_series_days": {
+    "description": "已结束连载记录保留天数",
+    "type": "int",
+    "hint": "仅清理 completed / aborted 的 active_series，默认 30 天。",
+    "default": 30
+  },
+  "retention_schedule_days": {
+    "description": "每日计划与发送日志保留天数",
+    "type": "int",
+    "hint": "daily_schedule 与 send_logs 超过该天数后清理，默认 60 天。",
+    "default": 60
+  },
+  "retention_wish_days": {
+    "description": "已结束灵感保留天数",
+    "type": "int",
+    "hint": "仅清理 consumed / deleted 的灵感，默认 90 天；pending 与 assigned 永不自动删除。",
+    "default": 90
+  },
+  "retention_history_days": {
+    "description": "故事历史保留天数",
+    "type": "int",
+    "hint": "story_history 默认保留最近 365 天。",
+    "default": 365
+  },
+  "retention_history_max_per_group": {
+    "description": "每群故事历史最大条数",
+    "type": "int",
+    "hint": "默认 300 条，超限时从最旧记录开始删。",
+    "default": 300
+  },
+  "poll_interval_seconds": {
+    "description": "调度器轮询间隔（秒）",
+    "type": "int",
+    "hint": "默认 15 秒，影响最晚发送误差；不建议小于 5 秒。",
+    "default": 15
+  }
+}
