@@ -381,6 +381,7 @@ async def test_main_glue_commands_persona_provider_and_permissions(tmp_path, mon
         assert ctx.llm_calls[-1]["chat_provider_id"] == "prov-default"
         assert ctx.llm_calls[-1]["system_prompt"] == "SYS"
         assert ctx.llm_calls[-1]["prompt"] == "USER"
+        assert "tools" not in ctx.llm_calls[-1] and "contexts" not in ctx.llm_calls[-1]
         plugin.config.chat_provider_id = "prov-custom"
         await plugin._call_model(UMO, "SYS2", "USER2")
         assert ctx.provider_calls == [UMO]  # 未再查询默认 Provider
@@ -486,7 +487,9 @@ async def test_main_glue_preview_and_formal_send_use_astrbot_components(tmp_path
         intro_chain = ctx.sent[0][1]
         forward_chain = ctx.sent[1][1]
         assert all(isinstance(c, Plain) or isinstance(c, At) for c in intro_chain.chain)
-        assert "【测试预览】" in "".join(c.text for c in intro_chain.chain if isinstance(c, Plain))
+        assert [c.text for c in intro_chain.chain if isinstance(c, Plain)] == [
+            "【测试预览】🌙 《今晚的灯》"
+        ]
         nodes_comp = forward_chain.chain[0]
         assert isinstance(nodes_comp, Nodes)
         assert 4 <= len(nodes_comp.nodes) <= 6

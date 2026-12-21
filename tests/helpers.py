@@ -84,7 +84,6 @@ def build_story_dict(
     genre: str = "治愈微童话",
     protagonist: str = "失眠的猫",
     summary: str = "一只失眠的猫在雨夜旧书店里，遇见一盏等待被关掉的小灯。",
-    intro_hook: str = "晚上好呀，今天也辛苦啦。窗外有风，屋里有灯。",
     used_wish_ids: list[int] | None = None,
     part_chars: int = 420,
     paragraph_count: int = 3,
@@ -106,7 +105,6 @@ def build_story_dict(
         "protagonist": protagonist,
         "summary": summary,
         "total_parts": int(total_parts),
-        "intro_hook": intro_hook,
         "used_wish_ids": list(used_wish_ids or []),
         "parts": parts,
     }

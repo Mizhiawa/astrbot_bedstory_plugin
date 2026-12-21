@@ -1,6 +1,6 @@
 name: astrbot_bedstory_plugin
 display_name: 睡前故事
-desc: QQ 群每晚睡前故事插件：虹夏口吻引子、长短篇混排、合并转发多节点、灵感罐、活跃度顺延与 SQLite 持久化，适配 AstrBot v4.29.4 + SnowLuma 2.4.2 (aiocqhttp / OneBot v11)。
+desc: QQ 群每晚睡前故事插件：极简开场（emoji + 标题 + 灵感标注）、人格化晚安结语、长短篇混排、合并转发多节点、灵感罐、活跃度顺延与 SQLite 持久化，适配 AstrBot v4.29.4 + SnowLuma 2.4.2 (aiocqhttp / OneBot v11)。
 version: 1.0.0
 author: xd
 astrbot_version: ">=4.29.4,<5.0.0"

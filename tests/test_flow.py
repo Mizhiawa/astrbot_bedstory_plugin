@@ -52,9 +52,8 @@ async def test_single_story_deliver_archive_and_next_day_new_story(tmp_path):
         await rt.scheduler.tick(dt(2026, 12, 16, 23, 0))
         assert len(rt.recorder.messages) == 2
         intro, forward = _intro_and_forward(rt.recorder, 0)
-        assert f"《{first_title}》" in "".join(
-            s.get("text", "") for s in intro["segments"] if s["type"] == "text"
-        )
+        intro_text = "".join(s.get("text", "") for s in intro["segments"] if s["type"] == "text")
+        assert intro_text == f"🌙 《{first_title}》"
         assert forward["nickname"] == "虹夏"
         assert forward["uin"] == "10001"
         assert forward["nodes"][0] == f"《{first_title}》"
@@ -132,6 +131,8 @@ async def test_mid_series_three_parts_zero_llm_on_later_days_recap_and_wish_cons
         await rt.scheduler.tick(dt(2026, 12, 16, 23, 0))
         assert len(rt.recorder.messages) == 2
         intro1, forward1 = _intro_and_forward(rt.recorder, 0)
+        assert intro1["segments"][0]["text"] == f"🌙 《{title}》（1/3）"
+        assert "灵感来自 " in "".join(s.get("text", "") for s in intro1["segments"])
         assert any(s["type"] == "at" and s["qq"] == "20001" for s in intro1["segments"])
         assert forward1["nodes"][0] == f"《{title}》（1/3）"
         active = rt.storage.get_active_series(GROUP_ID)
@@ -162,7 +163,7 @@ async def test_mid_series_three_parts_zero_llm_on_later_days_recap_and_wish_cons
         assert len(rt.llm.calls) == 1
         assert len(rt.recorder.messages) == 4
         intro2, forward2 = _intro_and_forward(rt.recorder, 2)
-        assert not any(s["type"] == "at" for s in intro2["segments"])
+        assert intro2["segments"] == [{"type": "text", "text": f"🌙 《{title}》（2/3）"}]
         assert f"《{title}》（2/3）" in forward2["nodes"][0]
         assert "前情提要：" in forward2["nodes"][0]
         assert "旧书店" in forward2["nodes"][0]
@@ -426,6 +427,31 @@ async def test_restart_at_latest_minute_still_catches_up(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_single_story_focuses_on_at_most_one_wish_for_prominence(tmp_path):
+    rt = make_runtime(tmp_path, parts=1)
+    try:
+        enable_and_plan(rt, dt(2026, 12, 16, 12, 30))
+        await rt.scheduler.handle_wish(
+            GROUP_ID, "80001", "小满", "黑长直", now=dt(2026, 12, 16, 12, 31)
+        )
+        await rt.scheduler.handle_wish(
+            GROUP_ID, "80002", "阿树", "旧楼梯的晚风", now=dt(2026, 12, 16, 12, 32)
+        )
+        await rt.scheduler.tick(dt(2026, 12, 16, 22, 45))
+        active = rt.storage.get_active_series(GROUP_ID)
+        assert active["total_parts"] == 1
+        assert len(active["contributors"]) == 1
+        assert active["contributors"][0]["content"] == "黑长直"
+        prompt = rt.llm.calls[0][2]
+        assert "黑长直" in prompt
+        assert "旧楼梯的晚风" not in prompt  # 未取出的灵感不进入本次 prompt，避免注意力被稀释
+        wishes = {w["content"]: w["status"] for w in rt.storage.list_wishes(GROUP_ID)}
+        assert wishes == {"黑长直": WISH_ASSIGNED, "旧楼梯的晚风": WISH_PENDING}
+    finally:
+        rt.close()
+
+
+@pytest.mark.asyncio
 async def test_forward_failure_degrades_to_plain_and_still_finalizes(tmp_path):
     rt = make_runtime(tmp_path, parts=1, fail_forward=True)
     try:
@@ -466,7 +492,7 @@ async def test_allow_at_disabled_mentions_contributor_by_nickname_only(tmp_path)
         intro, _forward = _intro_and_forward(rt.recorder, 0)
         assert not any(s["type"] == "at" for s in intro["segments"])
         text = "".join(s.get("text", "") for s in intro["segments"] if s["type"] == "text")
-        assert "小满" in text and "失眠的猫" in text
+        assert text == "🌙 《今晚的灯》\n灵感来自 小满「失眠的猫」"
     finally:
         rt.close()
 
@@ -538,7 +564,8 @@ async def test_preview_does_not_advance_and_formal_send_is_idempotent(tmp_path):
         assert len(rt.llm.calls) == llm_calls_before
         assert len(rt.recorder.messages) == 2
         intro = rt.recorder.messages[0][1]
-        assert intro["segments"][0]["text"].startswith("【测试预览】")
+        active_title = rt.storage.get_active_series(GROUP_ID)["title"]
+        assert intro["segments"] == [{"type": "text", "text": f"【测试预览】🌙 《{active_title}》"}]
         assert not any(s["type"] == "at" for s in intro["segments"])
         assert rt.storage.get_active_series(GROUP_ID)["current_part"] == 0
         assert rt.storage.get_plan(GROUP_ID, "2026-12-16")["status"] == "scheduled"

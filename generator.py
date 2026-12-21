@@ -116,7 +116,7 @@ def validate_story(
     if not isinstance(data, dict):
         raise StoryValidationError("故事必须是 JSON 对象")
 
-    required = ("title", "genre", "protagonist", "summary", "total_parts", "intro_hook", "used_wish_ids", "parts")
+    required = ("title", "genre", "protagonist", "summary", "total_parts", "used_wish_ids", "parts")
     missing = [key for key in required if key not in data]
     if missing:
         raise StoryValidationError("缺少字段: " + ", ".join(missing))
@@ -127,13 +127,6 @@ def validate_story(
     summary = _need_nonempty_str(data, "summary")
     if len(summary) > 120:
         raise StoryValidationError(f"summary 过长（{len(summary)} 字），请控制在约 30 字")
-    intro_hook = _need_nonempty_str(data, "intro_hook")
-    if "@" in intro_hook or "＠" in intro_hook:
-        raise StoryValidationError("intro_hook 不能包含 @ 符号")
-    if "《" in intro_hook or "》" in intro_hook:
-        raise StoryValidationError("intro_hook 不能包含书名号")
-    if re.match(r"^\s*第\s*[0-9一二三四五六七八九十百]+\s*[集节章]", intro_hook):
-        raise StoryValidationError("intro_hook 不能包含集数前缀")
 
     total_parts = _as_int(data.get("total_parts"), "total_parts")
     if total_parts < 1 or total_parts > 3:
@@ -238,7 +231,6 @@ def validate_story(
         "protagonist": protagonist,
         "summary": summary,
         "total_parts": total_parts,
-        "intro_hook": intro_hook,
         "used_wish_ids": used_ids,
         "parts": normalized_parts,
     }
@@ -272,6 +264,7 @@ class StoryGenerator:
             extra_cliche_tropes=self.config.extra_cliche_tropes,
             chapter_min_chars=self.config.chapter_min_chars,
             chapter_max_chars=self.config.chapter_max_chars,
+            total_parts=expected_parts,
         )
         base_user_prompt = build_user_prompt(
             plan,
@@ -280,23 +273,23 @@ class StoryGenerator:
             wishes=wish_list,
         )
         errors: list[str] = []
-        last_error = ""
+        last_validation_error = ""
         max_attempts = max(1, int(self.config.max_retries) + 1)
 
         for attempt in range(1, max_attempts + 1):
             user_prompt = base_user_prompt
-            if attempt > 1 and last_error:
+            if attempt > 1 and last_validation_error:
                 user_prompt += build_retry_feedback(
-                    last_error,
+                    last_validation_error,
                     expected_parts,
                     self.config.chapter_min_chars,
                     self.config.chapter_max_chars,
                 )
             try:
                 raw = await call_model(system_prompt, user_prompt)
-            except Exception as exc:  # 网络/Provider 异常同样按次数重试
-                last_error = f"模型调用失败：{type(exc).__name__}: {exc}"
-                errors.append(last_error)
+            except Exception as exc:  # 网络/Provider 异常同样按次数重试，但不把报错塞给模型当校验反馈
+                last_validation_error = ""
+                errors.append(f"模型调用失败：{type(exc).__name__}: {exc}")
                 continue
             try:
                 data = parse_story_json(raw)
@@ -308,8 +301,8 @@ class StoryGenerator:
                     chapter_max_chars=self.config.chapter_max_chars,
                 )
             except StoryValidationError as exc:
-                last_error = str(exc)
-                errors.append(last_error)
+                last_validation_error = str(exc)
+                errors.append(last_validation_error)
                 continue
             return GenerationResult(story=story, attempts=attempt, errors=errors)
 

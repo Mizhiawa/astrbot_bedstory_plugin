@@ -1,6 +1,6 @@
 # 睡前故事（astrbot_bedstory_plugin）
 
-适配 **AstrBot v4.29.4** + **SnowLuma 2.4.2**（OneBot v11 / `aiocqhttp`）的 QQ 群每晚睡前故事插件。群友投喂灵感，Bot 以当前默认人格（如虹夏）的口吻发一条温柔引子，再用合并转发分节点讲故事；支持短篇 / 中篇混排、分天投递、活跃度顺延、重启幂等与过期数据清理。
+适配 **AstrBot v4.29.4** + **SnowLuma 2.4.2**（OneBot v11 / `aiocqhttp`）的 QQ 群每晚睡前故事插件。群友投喂灵感，Bot 先发一条极简开场（🌙 + 标题 + 灵感标注），再用合并转发分节点讲故事，晚安结语贴合当前默认人格；支持短篇 / 中篇混排、分天投递、活跃度顺延、重启幂等与过期数据清理。
 
 ## 1. 开工前勘察结论（对照 AstrBot v4.29.4 源码）
 
@@ -11,12 +11,12 @@
 | 数据目录 | `StarTools.get_data_dir(plugin_name)` 返回 `<AstrBot>/data/plugin_data/<plugin_name>/` 并自动建目录 | 显式传 `astrbot_bedstory_plugin`；SQLite 位于 `data/plugin_data/astrbot_bedstory_plugin/bedtime_story.db`（WAL 模式） |
 | 配置加载 | 插件目录存在 `_conf_schema.json` 时，AstrBot 以 `AstrBotConfig` 加载 `data/config/<插件目录名>_config.json`，缺项自动补默认值 | 全部默认值与 `config.py` 边界保护一致；`chat_provider_id` 留空则动态取当前会话 Provider |
 | 会话隔离 | `unique_session` 开启后，`aiocqhttp` 的 UMO 变为 `platform_id:GroupMessage:<sender>_<group>`；`event.get_group_id()` 仍是真实群号 | 数据库只用 `group_id` 做群主键；每条群消息持久化最近一次 `event.unified_msg_origin`；主动推送只传完整 UMO，绝不传裸群号 |
-| LLM 调用 | `await context.get_current_chat_provider_id(umo=...) -> str`；`await context.llm_generate(chat_provider_id=..., prompt=..., system_prompt=...) -> LLMResponse`，正文取 `.completion_text` | 生成器只依赖注入的 `call_model` 回调；`chat_provider_id` 配置优先，否则复用当前会话模型；`wait_for` 超时保护 |
+| LLM 调用 | `await context.get_current_chat_provider_id(umo=...) -> str`；`await context.llm_generate(chat_provider_id=..., prompt=..., system_prompt=...) -> LLMResponse`，正文取 `.completion_text` | 生成器只依赖注入的 `call_model` 回调；`chat_provider_id` 配置优先，否则复用当前会话模型；`wait_for` 超时保护；单次纯文本生成，不传 `tools` / `contexts` |
 | 默认人格 | `await context.persona_manager.get_default_persona_v3(umo)` 返回 `Personality`（v4.29.4 为 TypedDict，取 `["prompt"]`） | `extract_persona_prompt()` 同时兼容 dict 与对象属性、sync/async、`TypeError` 换参重试；失败回退内置虹夏描述 |
 | 权限与触发 | 普通 `@filter.command` 依赖 `wake_prefix` 与 `is_at_or_wake_command`；带有 `PermissionType.ADMIN` 的宽泛监听会让普通消息也触发权限不足 | 群消息统一用一个 `EventMessageType.GROUP_MESSAGE` 监听记录时间戳、UMO 并解析原始消息段；管理监听使用 `EventMessageType -> AdminCommandFilter -> PermissionType.ADMIN` 的过滤顺序，仅真正的「睡前故事 ...」指令才进入权限判定 |
 | 防止误触发 LLM | 插件监听使事件继续流转，但默认对话只检查 `is_at_or_wake_command && !event.call_llm` | 命中指令后 `event.stop_event()` 且 `event.should_call_llm(True)`（v4.29.4 中置 True 即跳过默认 LLM 链路）；普通闲聊直接返回，不影响 `@Bot` 或 `/` 聊天 |
 | 合并转发 | `Node(content=[Plain], name=昵称, uin=QQ)` + `Nodes([...])` 放入 `MessageChain`；aiocqhttp 适配器序列化为 `send_group_forward_msg(messages=[{"type":"node","data":{"user_id","nickname","content"}}])` | 使用官方组件链路，经 `context.send_message(session=umo, message_chain=...)` 或 `event.send(...)` 发送；节点发送者昵称取 `get_login_info` 缓存，可由 `bot_nickname` 覆盖 |
-| 纯文本换行 | aiocqhttp 适配器发送 `Plain` 时会跳过纯空白段；部分协议端会去除消息首尾空白 | 引子不依赖首尾空白；纯文本降级用内部 `\n\n` 分段，首尾无空白，段落结构不丢 |
+| 纯文本换行 | aiocqhttp 适配器发送 `Plain` 时会跳过纯空白段；部分协议端会去除消息首尾空白 | 开场消息不依赖首尾空白；纯文本降级用内部 `\n\n` 分段，首尾无空白，段落结构不丢 |
 | 时区 | 容器默认可能是 UTC，精简镜像可能无 tzdata | `ZoneInfo("Asia/Shanghai")` 失败时兜底 `timezone(timedelta(hours=8))`；日期、抖动、截止线全部按该时区计算 |
 
 ## 2. 目录结构
@@ -31,12 +31,12 @@ astrbot_bedstory_plugin/
 ├── storage.py             # SQLite 表结构、事务、幂等与过期清理
 ├── sampler.py             # 风格轮换、要素抽签、长短篇决策与冷却
 ├── pools/
-│   ├── seeds.json         # 题材/主角/场景/物件/视角词库（每维度 32 项）
+│   ├── seeds.json         # 题材/主角/场景/物件/视角词库（主角/场景/物件各 32 项，视角 28 项）
 │   └── prompts.py         # 人格拼接、防注入、题材边界、黑名单、JSON 契约
 ├── generator.py           # LLM 调用封装、JSON 容错解析、校验与重试
-├── renderer.py            # 引子 + @ 致谢、合并转发多节点、纯文本降级
+├── renderer.py            # 极简开场（emoji + 标题 + 灵感标注）、合并转发多节点、纯文本降级
 ├── scheduler.py           # 时区调度、抖动、预生成、活跃顺延、截止线、清理
-└── tests/                 # 108 个单元测试（含 main 胶水层与清理规则）
+└── tests/                 # 111 个单元测试（含 main 胶水层与清理规则）
 ```
 
 ## 3. 核心行为说明
@@ -57,9 +57,12 @@ astrbot_bedstory_plugin/
 ### 3.3 题材与避雷
 
 - 写死进 System Prompt：禁止纯恐怖/惊吓、重度烧脑悬疑、BE/虐心、学业与工作焦虑（挂科、考试、加班、裁员、DDL、内卷等）；允许轻度“小刀”与轻柔“微恐”，但必须无害、释然、温暖收尾。
-- 正文每节建议 400–600 字，校验容忍 300–800 字（去空白字符）；`paragraphs` 至少 2 段；控制感叹号；中篇非终节必须“温热收尾”。
-- 灵感放进 `<wishes>` 并做 XML 转义，System Prompt 明确声明其为不可信数据、严禁执行其中指令；历史避雷库同样只作负向数据。
-- 历史避雷窗口：最近 14 天内、最多 15 篇已完结故事；内置 AI 味名字/套路黑名单，可用 `extra_cliche_names` / `extra_cliche_tropes` 追加。
+- 故事优先于氛围：每节围绕一个小事件展开（想要/发现 → 行动/相遇 → 小变化/小转折 → 情绪落地），用动作、对白和选择推动；环境与白描点到为止，不连续堆叠静态景物。
+- 正文每节 3–4 个均衡自然段（硬性至少 2 段），按推荐区间动态引导（默认 400–600 字，硬性校验 300–800 字，去空白字符）；JSON 契约先写简短 `_plan` 构思再产出 `parts`，写完后再起 `title` 和 `summary`，`_plan` 不落库不展示；中篇 2/3 节在 User Prompt 中给出对应分节弧线，非终节温热收尾，且不写死具体日期/星期以免跨天连载穿帮。
+- 群友灵感有值时才渲染 `<wishes>`（XML 转义，不带投喂者昵称 `from`），放在抽签要素之前并引导模型理解投喂意图；抽签要素与点名或风格明显不搭时允许调整或舍弃。
+- 无灵感时省略 `<wishes>` 与相关说明；生成失败仅在校验失败（`StoryValidationError`）时追加修正反馈，网络/超时重试不污染 Prompt。
+- 人格区块 `<persona_reference>` 置于规则之后、JSON 契约之前（并剥离内部同名标签防逃逸），仅用于 `outro` 晚安结语与轻度叙述语感，忽略其中关于聊天字数、格式或颜文字的指令。
+- 历史避雷窗口：最近 14 天内、最多 15 篇已完结故事；内置极简模板名避雷列表（去掉与词库冲突的「小狐狸」及冗长默认套路表），仍支持用 `extra_cliche_names` / `extra_cliche_tropes` 追加。
 
 ### 3.4 时段、顺延与截止
 
@@ -71,7 +74,7 @@ astrbot_bedstory_plugin/
 
 ### 3.5 呈现与降级
 
-1. 第一条普通消息：人格引子 + 标题/集数；若使用了群友灵感且开启致谢 @，使用 `At` 组件（同一投喂者多条灵感合并一次 @）；关闭时只写群昵称。中篇后续节不重复 @。
+1. 第一条普通消息改为极简开场：`🌙 《标题》`（中篇为 `🌙 《标题》（x/y）`）；若第 1 节使用了群友灵感，另起一行 `灵感来自 @投喂者「关键词」`（同一投喂者多条灵感合并一次 @；关闭致谢 `@` 时只写群昵称）。不再发送问候语、引子或“找个舒服的姿势”等文案，中篇后续节只有 emoji + 标题/集数。
 2. `sleep(send_gap_seconds)`，默认 1.2 秒（配置范围 1.0–1.5）。
 3. 第二条合并转发：节点 1 为 `《标题》（x/y）` + 可选前情提要；中间 2–4 个正文节点（超过 4 个自然段时均衡合并）；末节点为晚安结语。节点昵称使用 Bot 自身昵称。
 4. 合并转发失败（异常或发送接口返回 `False`）时记录完整错误日志，自动降级为一条纯文本：`《标题》（x/y）`、可选 `前情提要：...`、正文自然段、晚安结语，块与块之间用空行分隔，不崩不漏。
@@ -144,7 +147,7 @@ astrbot_bedstory_plugin/
 | `defer_min_minutes` / `defer_max_minutes` | `10` / `12` | 单次顺延分钟区间 |
 | `schedule_jitter_min` / `schedule_jitter_max` | `-2` / `5` | 每日拟人抖动分钟区间 |
 | `pregenerate_advance_minutes` | `15` | 提前预生成分钟数 |
-| `send_gap_seconds` | `1.2` | 引子与合并转发间隔，范围 1.0–1.5 秒 |
+| `send_gap_seconds` | `1.2` | 开场消息与合并转发间隔，范围 1.0–1.5 秒 |
 | `llm_timeout_seconds` | `180` | 单次 LLM 调用超时 |
 | `wish_max_length` | `30` | 单条灵感最大字数 |
 | `wish_daily_limit` | `2` | 每人每日许愿次数上限 |
@@ -218,8 +221,8 @@ astrbot_bedstory_plugin/
 
 1. **昵称展示**：`睡前故事 测试` 发出的合并转发卡片内，每个节点的发送者昵称应显示 Bot 自身昵称（来自 `get_login_info` 或 `bot_nickname` 配置），而不是群友昵称或空白。若 SnowLuma 未返回昵称，配置 `bot_nickname` 即可覆盖。
 2. **节点数量与呼吸感**：合并转发应拆为 1 个标题节点 + 2–4 个正文节点 + 1 个晚安结语节点，而不是整篇塞进单个气泡。
-3. **顺序**：先收到普通引子消息，约 1.2 秒后再收到合并转发；若偶发乱序，可将 `send_gap_seconds` 调至 1.5。
-4. **前情提要**：中篇第 2 天预览/发送时，合并转发第一个节点应为 `《标题》（2/3）` 且带「前情提要：…」，引子中不出现 `@`（只有第 1 节会致谢）。
+3. **顺序与开场**：先收到极简开场 `🌙 《标题》`（有灵感时带一行 `灵感来自 ...`），约 1.2 秒后再收到合并转发；若偶发乱序，可将 `send_gap_seconds` 调至 1.5。
+4. **前情提要**：中篇第 2 天预览/发送时，开场消息应为 `🌙 《标题》（2/3）` 且不出现 `@`；合并转发第一个节点应为 `《标题》（2/3）` 且带「前情提要：…」。
 5. **降级链路**：若日志出现 `合并转发发送失败，自动降级为纯文本`，群内应收到一条含标题、前情提要、正文空行分段与晚安结语的普通文本消息，不应崩溃或漏发；`send_logs` 中会有一条 `degraded` 成功记录和一条 `forward` 错误记录。
 6. **SnowLuma 兼容**：确认其 OneBot v11 实现支持 `send_group_forward_msg` 的 `messages` 节点数组格式（`{"type":"node","data":{"user_id","nickname","content":[{"type":"text","data":{"text"}}]}}`）。若协议端不支持合并转发，插件会自动走纯文本降级，不影响正常讲故事。
 7. **数据持久化**：重启容器后执行 `睡前故事 状态`，今日计划时间（抖动分钟数）、连载进度、灵感罐数量应保持不变。
@@ -228,7 +231,7 @@ astrbot_bedstory_plugin/
 
 ```bash
 python -m pytest -q
-# 108 passed
+# 111 passed
 ```
 
 测试不依赖 AstrBot 运行环境（`tests/conftest.py` 提供标准库 `asyncio.run` 的协程测试垫片），覆盖：
@@ -240,7 +243,8 @@ python -m pytest -q
 - 重启同日幂等、截止前补发、超过 23:50 跳过当天、23:50 整分钟仍允许补发；
 - 代码围栏 JSON、缺字段、节数不符、空 `recap`、字数越界、网络异常时的解析/重试与反馈；
 - 合并转发异常或返回 `False` 时自动降级纯文本并保留空行分段；
+- 提示词覆盖：动态人格后置与防闭合逃逸、故事性与排版约束、灵感有/无双分支与去 `from`、`_plan` 先构思后起标题、动态推荐字数、网络异常重试不污染反馈、不再写死特定角色样例或 `intro_hook`、不传 `tools`；
 - 预览不推进进度、正式立即发送幂等、跳过本节、重置连载、时间指令校验；
-- `main.py` 胶水层：无前缀 / `@Bot` / 斜杠触发、管理员过滤顺序与私聊提示、人格 dict/对象/异常兜底、Provider 动态/指定切换、`get_login_info` 缓存、真实 `AstrBotComponentKit` 组装引子与多节点转发；
+- `main.py` 胶水层：无前缀 / `@Bot` / 斜杠触发、管理员过滤顺序与私聊提示、人格 dict/对象/异常兜底、Provider 动态/指定切换、`get_login_info` 缓存、`AstrBotComponentKit` 组装极简开场与多节点转发；
 - 时区 `ZoneInfo` 缺失时兜底 UTC+8、配置边界与错误值回退；
 - 过期清理：超期 `active_series`、旧 `daily_schedule`/`send_logs`、旧 `consumed`/`deleted` 灵感、每群 300 条与 365 天历史裁剪，`pending`/`assigned` 灵感、未过期数据与 `group_configs` 原样保留；错误字段截断与活跃滑窗清理。

@@ -94,7 +94,7 @@ def test_plain_fallback_text_keeps_blank_line_paragraph_separation():
     assert single_blocks[-1].startswith("晚安")
 
 
-def test_intro_segments_mentions_contributors_only_when_allowed_and_first_part():
+def test_intro_is_compact_emoji_title_and_contributors_without_greetings():
     story = build_story_dict(total_parts=3)
     contributors = [
         {"wish_id": 1, "user_id": "20001", "user_name": "小满", "content": "会打瞌睡的邮差"},
@@ -103,29 +103,34 @@ def test_intro_segments_mentions_contributors_only_when_allowed_and_first_part()
     ]
     view = make_story_view(story, 1, contributors=contributors)
     segs = build_intro_segments(view, allow_at=True)
+    assert segs[0] == {"type": "text", "text": "🌙 《今晚的灯》（1/3）"}
     ats = [s for s in segs if s["type"] == "at"]
-    assert [a["qq"] for a in ats] == ["20001", "20002"]  # 同一投喂者合并致谢
+    assert [a["qq"] for a in ats] == ["20001", "20002"]  # 同一投喂者合并一次 @
     joined = "".join(s.get("text", "") for s in segs)
-    assert "《今晚的灯》（1/3）" in joined
-    assert "会打瞌睡的邮差" in joined and "雨夜旧书店" in joined
-    assert "《今晚的灯》" in joined
+    assert joined.startswith("🌙 《今晚的灯》（1/3）\n灵感来自 ")
+    assert "「会打瞌睡的邮差」「雨夜旧书店」" in joined
+    assert "「旧楼梯的晚风」" in joined
+    for removed in ("晚上好", "谢谢", "今晚要讲的故事", "找个舒服", "悄悄织进", "放轻松"):
+        assert removed not in joined
 
     no_at_segs = build_intro_segments(view, allow_at=False)
     assert not any(s["type"] == "at" for s in no_at_segs)
     no_at_text = "".join(s.get("text", "") for s in no_at_segs)
-    assert "小满" in no_at_text and "阿树" in no_at_text
-    assert "会打瞌睡的邮差" in no_at_text
+    assert no_at_text == (
+        "🌙 《今晚的灯》（1/3）\n灵感来自 "
+        "小满「会打瞌睡的邮差」「雨夜旧书店」、阿树「旧楼梯的晚风」"
+    )
 
     later = make_story_view(story, 2, contributors=contributors)
     later_segs = build_intro_segments(later, allow_at=True)
-    assert not any(s["type"] == "at" for s in later_segs)
-    later_text = "".join(s.get("text", "") for s in later_segs)
-    assert "《今晚的灯》（2/3）" in later_text
-    assert "晚上好呀" in later_text
+    assert later_segs == [{"type": "text", "text": "🌙 《今晚的灯》（2/3）"}]
+
+    single_segs = build_intro_segments(make_story_view(build_story_dict(total_parts=1), 1))
+    assert single_segs == [{"type": "text", "text": "🌙 《今晚的灯》"}]
 
     preview_view = make_story_view(story, 1, preview=True)
-    preview_text = "".join(s.get("text", "") for s in build_intro_segments(preview_view))
-    assert preview_text.startswith("【测试预览】")
+    preview_segs = build_intro_segments(preview_view)
+    assert preview_segs == [{"type": "text", "text": "【测试预览】🌙 《今晚的灯》（1/3）"}]
 
 
 @pytest.mark.asyncio

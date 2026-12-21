@@ -1,4 +1,4 @@
-"""呈现层：引子 + @致谢、合并转发多节点组装、纯文本自动降级。
+"""呈现层：极简开场（emoji + 标题 + 灵感标注）、合并转发多节点组装、纯文本自动降级。
 
 renderer 与 AstrBot 具体适配器解耦：通过 ComponentKit 生成消息链，
 任何合并转发调用失败都会记录完整错误并降级为带空行分段的纯文本。
@@ -27,7 +27,6 @@ class StoryView:
     recap: str
     paragraphs: list[str]
     outro: str
-    intro_hook: str = ""
     contributors: list[dict[str, Any]] = field(default_factory=list)
     preview: bool = False
 
@@ -69,7 +68,6 @@ def make_story_view(
         recap=str(part.get("recap") or "").strip(),
         paragraphs=paras,
         outro=str(part.get("outro") or "").strip(),
-        intro_hook=str(story.get("intro_hook") or "").strip(),
         contributors=[dict(c) for c in (contributors or [])],
         preview=preview,
     )
@@ -92,51 +90,26 @@ def _group_contributors(contributors: Iterable[Mapping[str, Any]]) -> list[dict[
 
 
 def build_intro_segments(view: StoryView, allow_at: bool = True) -> list[dict[str, Any]]:
-    """构造第一条普通消息的段列表：text / at 两类，不依赖首尾空白。"""
+    """极简开场：一个 emoji + 故事标题（含集数）+ 可选的灵感标注，不发问候语。"""
     label = story_label(view.title, view.total_parts, view.part_index)
     prefix = "【测试预览】" if view.preview else ""
-    segments: list[dict[str, Any]] = []
+    segments: list[dict[str, Any]] = [{"type": "text", "text": f"{prefix}🌙 {label}"}]
 
-    if view.part_index <= 1:
-        hook = view.intro_hook.strip()
-        lead = f"{prefix}{hook} " if hook else prefix
-        segments.append({"type": "text", "text": f"{lead}今晚要讲的故事是{label}。"})
-        groups = _group_contributors(view.contributors)
-        for idx, group in enumerate(groups):
-            lead_word = "也谢谢" if idx > 0 else "谢谢"
-            quoted = "".join(f"「{c}」" for c in group["contents"])
-            if not quoted:
-                quoted = "「一个小小的念头」"
-            if allow_at and group["user_id"]:
-                segments.append({"type": "text", "text": f" {lead_word}"})
-                segments.append(
-                    {
-                        "type": "at",
-                        "qq": group["user_id"],
-                        "name": group["user_name"],
-                    }
-                )
-                segments.append({"type": "text", "text": f" 投喂的{quoted}灵感"})
-            else:
-                segments.append(
-                    {
-                        "type": "text",
-                        "text": f" {lead_word} {group['user_name']} 投喂的{quoted}灵感",
-                    }
-                )
-        if groups:
-            segments.append({"type": "text", "text": "，这些小心思已经悄悄织进今晚的故事里啦。"})
-        segments.append({"type": "text", "text": " 找个舒服的姿势，我们慢慢开始吧。"})
-    else:
-        segments.append(
-            {
-                "type": "text",
-                "text": (
-                    f"{prefix}晚上好呀，今晚继续讲{label}。"
-                    "先把昨晚的前情轻轻接上，再慢慢往下听吧。"
-                ),
-            }
-        )
+    groups = _group_contributors(view.contributors) if view.part_index <= 1 else []
+    if not groups:
+        return segments
+
+    segments.append({"type": "text", "text": "\n灵感来自 "})
+    for idx, group in enumerate(groups):
+        if idx > 0:
+            segments.append({"type": "text", "text": "、"})
+        quoted = "".join(f"「{c}」" for c in group["contents"])
+        if allow_at and group["user_id"]:
+            segments.append({"type": "at", "qq": group["user_id"], "name": group["user_name"]})
+            if quoted:
+                segments.append({"type": "text", "text": quoted})
+        else:
+            segments.append({"type": "text", "text": f"{group['user_name']}{quoted}"})
     return segments
 
 
@@ -327,7 +300,7 @@ class StoryRenderer:
         send_chain: SendChain,
         allow_at: bool = True,
     ) -> DeliveryResult:
-        """先发人设引子，sleep 后发合并转发；合并转发失败时自动降级纯文本。"""
+        """先发极简开场，sleep 后发合并转发；合并转发失败时自动降级纯文本。"""
         intro_chain = self.kit.text_chain(build_intro_segments(view, allow_at=allow_at))
         await self._send(send_chain, umo, intro_chain)
         await self._sleep(self.send_gap_seconds)

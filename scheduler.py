@@ -559,8 +559,15 @@ class BedtimeScheduler:
             self.logger.error("群 %s 睡前故事生成失败：%s", group_id, error_text)
             return None
 
-    def _choose_wishes(self, pending: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _choose_wishes(
+        self,
+        pending: list[dict[str, Any]],
+        *,
+        max_count: int | None = None,
+    ) -> list[dict[str, Any]]:
         limit = max(0, min(2, int(self.config.wish_per_story_max)))
+        if max_count is not None:
+            limit = min(limit, max(0, int(max_count)))
         if not pending or limit <= 0:
             return []
         chosen = [pending[0]]
@@ -575,8 +582,9 @@ class BedtimeScheduler:
         group_id: str,
         umo: str,
         now_local: datetime,
-        offered_wishes: list[dict[str, Any]],
+        offered_wishes: list[dict[str, Any]] | None,
         pending_wishes_count: int,
+        pending_wish_rows: list[dict[str, Any]] | None = None,
         group_cfg: dict[str, Any] | None = None,
         force_total_parts: int | None = None,
     ):
@@ -588,6 +596,12 @@ class BedtimeScheduler:
             rng=self.rng,
             force_total_parts=force_total_parts,
         )
+        if offered_wishes is None:
+            # 单篇篇幅短，最多聚焦 1 条灵感；中篇可自然承载 2 条，避免灵感被稀释成背景板
+            offered_wishes = self._choose_wishes(
+                list(pending_wish_rows or []),
+                max_count=1 if story_plan.total_parts == 1 else None,
+            )
         cutoff = iso_dt(now_local - timedelta(days=max(1, int(self.config.history_lookback_days))))
         history = self.storage.get_history_for_avoid(
             group_id,
@@ -624,13 +638,13 @@ class BedtimeScheduler:
         group_id = str(group_cfg["group_id"])
         umo = str(group_cfg.get("unified_msg_origin") or "")
         pending = self.storage.pending_wishes(group_id)
-        offered = self._choose_wishes(pending)
         result, _story_plan = await self._generate_story(
             group_id=group_id,
             umo=umo,
             now_local=now_local,
-            offered_wishes=offered,
+            offered_wishes=None,
             pending_wishes_count=len(pending),
+            pending_wish_rows=pending,
             group_cfg=group_cfg,
         )
         stamp = iso_dt(now_local)
@@ -1217,7 +1231,7 @@ class BedtimeScheduler:
             self.now_iso(now),
             allow_at_contributor=1 if enabled else 0,
         )
-        return f"灵感致谢 @ 已{'开启' if enabled else '关闭'}（仅影响之后投递的引子消息）。"
+        return f"灵感致谢 @ 已{'开启' if enabled else '关闭'}（仅影响之后投递的开场消息）。"
 
     def format_status(
         self,

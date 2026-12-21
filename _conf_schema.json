@@ -26,7 +26,7 @@
   "allow_at_contributor": {
     "description": "使用群友灵感时是否 @ 投喂者致谢",
     "type": "bool",
-    "hint": "开启后引子消息会用 At 组件致谢；关闭时只写群昵称，不发 @。管理员可按群覆盖。",
+    "hint": "开场消息里的灵感标注是否用 At 组件 @ 投喂者；关闭时只写群昵称，不发 @。管理员可按群覆盖。",
     "default": true
   },
   "mid_series_weight": {
@@ -84,7 +84,7 @@
     "default": 15
   },
   "send_gap_seconds": {
-    "description": "引子与合并转发之间的间隔（秒）",
+    "description": "开场消息与合并转发之间的间隔（秒）",
     "type": "float",
     "hint": "默认 1.2 秒，可配 1.0–1.5，避免协议异步乱序导致合并转发先到。",
     "default": 1.2
@@ -131,7 +131,7 @@
   "extra_cliche_names": {
     "description": "追加的 AI 味主角名黑名单",
     "type": "list",
-    "hint": "会追加到内置黑名单（林晓、小星、艾莉丝、阿哲、小林、小狐狸等）之后，作为负向约束写入提示词。",
+    "hint": "会追加到内置模板名黑名单（林晓、苏晚、陆沉、顾北、陈默、阿哲、小星、艾莉丝）之后，作为避雷提示写入提示词。",
     "default": [],
     "items": {
       "type": "string"
@@ -140,7 +140,7 @@
   "extra_cliche_tropes": {
     "description": "追加的 AI 味套路黑名单",
     "type": "list",
-    "hint": "例如「失忆后重逢」「原来一切都是梦」，会追加到内置套路黑名单。",
+    "hint": "默认为空；填入后会追加到提示词的套路避雷提示中，例如「失忆后重逢」「原来一切都是梦」。",
     "default": [],
     "items": {
       "type": "string"
