@@ -90,6 +90,7 @@ class BedstoryPlugin(Star):
             send_chain=self._send_chain_via_context,
             persona_provider=self._get_persona_prompt,
             bot_identity_provider=self._resolve_bot_identity,
+            search_tool_provider=self._get_search_tool,
             logger=self.logger,
         )
         await self.scheduler.start()
@@ -143,6 +144,87 @@ class BedstoryPlugin(Star):
         text = str(text or "").strip()
         if not text:
             raise RuntimeError("LLM 返回为空")
+        return text
+
+    def _resolve_search_tool(self) -> Any | None:
+        """从 AstrBot 全局工具管理器动态查找只读搜索工具（默认 anysearch_search）。"""
+        if not self.config.wish_search_enabled:
+            return None
+        tool_name = self.config.wish_search_tool.strip()
+        if not tool_name:
+            return None
+        manager: Any = None
+        getter = getattr(self.context, "get_llm_tool_manager", None)
+        if callable(getter):
+            try:
+                manager = getter()
+            except Exception:
+                manager = None
+        if manager is None:
+            pm = getattr(self.context, "provider_manager", None)
+            manager = getattr(pm, "llm_tools", None) if pm else None
+        if manager is None:
+            return None
+        get_func = getattr(manager, "get_func", None)
+        if not callable(get_func):
+            return None
+        try:
+            tool = get_func(tool_name)
+        except Exception:
+            return None
+        if tool is None or not getattr(tool, "active", True):
+            return None
+        return tool
+
+    def _get_search_tool(self):
+        return self._invoke_search_tool if self._resolve_search_tool() is not None else None
+
+    async def _invoke_search_tool(self, query: str, max_results: int = 3) -> str:
+        """安全调用只读搜索工具；兼容 AnySearchSearchTool.run / @filter.llm_tool.handler / FunctionTool.call。"""
+        tool = self._resolve_search_tool()
+        if tool is None:
+            return ""
+        fn = getattr(tool, "handler", None)
+        if not callable(fn):
+            fn = getattr(tool, "run", None)
+        if not callable(fn):
+            fn = getattr(tool, "call", None)
+        if not callable(fn):
+            return ""
+
+        args: list[Any] = []
+        kwargs: dict[str, Any] = {}
+        try:
+            sig = inspect.signature(fn)
+            params = list(sig.parameters.values())
+            accepts_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params)
+            positional = [
+                p
+                for p in params
+                if p.kind
+                in (
+                    inspect.Parameter.POSITIONAL_ONLY,
+                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                )
+            ]
+            if positional and positional[0].name in ("event", "context", "run_context"):
+                args.append(None)
+            if "query" in sig.parameters or accepts_varkw:
+                kwargs["query"] = query
+            elif len(positional) > len(args):
+                args.append(query)
+            if "max_results" in sig.parameters or accepts_varkw:
+                kwargs["max_results"] = max_results
+        except (TypeError, ValueError):
+            args = [None]
+            kwargs = {"query": query, "max_results": max_results}
+
+        res = fn(*args, **kwargs)
+        if inspect.isawaitable(res):
+            res = await asyncio.wait_for(res, timeout=25)
+        text = str(res or "").strip()
+        if not text or text.startswith("错误："):
+            return ""
         return text
 
     async def _describe_provider(self, umo: str) -> str:

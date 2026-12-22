@@ -3,12 +3,21 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Iterable, Mapping
 
 from .config import PluginConfig
-from .pools.prompts import build_retry_feedback, build_system_prompt, build_user_prompt
+from .pools.prompts import (
+    build_retry_feedback,
+    build_system_prompt,
+    build_user_prompt,
+    build_wish_distill_prompts,
+    build_wish_query_prompts,
+)
+
+LOGGER = logging.getLogger(__name__)
 
 
 class StoryValidationError(ValueError):
@@ -261,10 +270,89 @@ def validate_story(
 
 
 ModelCall = Callable[[str, str], Awaitable[str]]
+SearchTool = Callable[[str, int], Awaitable[str | None]]
+
+
+async def research_wishes(
+    *,
+    wishes: list[dict[str, Any]],
+    call_model: ModelCall,
+    search_tool: SearchTool | None,
+    max_queries: int = 2,
+    max_results_per_query: int = 3,
+    max_snippet_chars: int = 1600,
+    max_notes_chars: int = 400,
+    logger: logging.Logger | None = None,
+) -> str:
+    """仅在有群友点名且搜索工具可用时，按需检索角色/设定并提炼成简短防 OOC 速记。
+
+    任何环节失败都静默降级返回空字符串，绝不阻断主故事生成。
+    """
+    if not wishes or search_tool is None:
+        return ""
+    log = logger or LOGGER
+    try:
+        q_sys, q_user = build_wish_query_prompts(wishes)
+        raw_plan = await call_model(q_sys, q_user)
+        plan_data = parse_story_json(raw_plan)
+    except Exception as exc:
+        log.debug("[bedstory] 灵感背景检索判定跳过: %s", exc)
+        return ""
+
+    raw_queries = plan_data.get("queries")
+    if not isinstance(raw_queries, list):
+        return ""
+    queries: list[str] = []
+    seen: set[str] = set()
+    for item in raw_queries:
+        q = re.sub(r"\s+", " ", str(item or "")).strip()
+        if not q or len(q) > 80 or q in seen:
+            continue
+        seen.add(q)
+        queries.append(q)
+        if len(queries) >= max(1, int(max_queries)):
+            break
+    if not queries:
+        return ""
+
+    search_blocks: list[tuple[str, str]] = []
+    for query in queries:
+        try:
+            raw_res = await search_tool(query, max_results_per_query)
+        except Exception as exc:
+            log.warning("[bedstory] 灵感检索调用失败（query=%s）: %s", query, exc)
+            continue
+        text = str(raw_res or "").strip()
+        if not text or text.startswith("错误："):
+            continue
+        if len(text) > max_snippet_chars:
+            text = text[:max_snippet_chars].rstrip() + "…"
+        search_blocks.append((query, text))
+
+    if not search_blocks:
+        return ""
+
+    try:
+        d_sys, d_user = build_wish_distill_prompts(wishes, search_blocks)
+        notes = str(await call_model(d_sys, d_user) or "").strip()
+    except Exception as exc:
+        log.warning("[bedstory] 灵感检索结果提炼失败，降级跳过: %s", exc)
+        return ""
+
+    if not notes or notes in {'""', "''", "无", "暂无", "空"}:
+        return ""
+    if len(notes) > max_notes_chars:
+        notes = notes[:max_notes_chars].rstrip() + "…"
+    log.info(
+        "[bedstory] 灵感背景检索完成：查询 %d 条，提炼速记 %d 字",
+        len(search_blocks),
+        len(notes),
+    )
+    return notes
 
 
 class StoryGenerator:
-    """负责拼 Prompt、调用模型、解析校验与最多 max_retries 次重试。"""
+    """负责拼 Prompt、可选按需查背景、调用模型、解析校验与最多 max_retries 次重试。"""
 
     def __init__(self, config: PluginConfig) -> None:
         self.config = config
@@ -278,10 +366,18 @@ class StoryGenerator:
         history: Iterable[Mapping[str, Any]],
         wishes: Iterable[Mapping[str, Any]],
         call_model: ModelCall,
+        search_tool: SearchTool | None = None,
     ) -> GenerationResult:
         expected_parts = int(plan.total_parts)
         wish_list = [dict(w) for w in wishes]
         offered_ids = [int(w["id"]) for w in wish_list if w.get("id") is not None]
+        wish_notes = ""
+        if wish_list and search_tool is not None and self.config.wish_search_enabled:
+            wish_notes = await research_wishes(
+                wishes=wish_list,
+                call_model=call_model,
+                search_tool=search_tool,
+            )
         system_prompt = build_system_prompt(
             persona_prompt,
             extra_cliche_names=self.config.extra_cliche_names,
@@ -296,6 +392,7 @@ class StoryGenerator:
             story_date=story_date,
             history=list(history),
             wishes=wish_list,
+            wish_notes=wish_notes,
         )
         errors: list[str] = []
         last_validation_error = ""

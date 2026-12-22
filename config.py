@@ -131,6 +131,8 @@ class PluginConfig:
     wish_max_length: int = 30
     wish_daily_limit: int = 2
     wish_sensitive_words: list[str] = field(default_factory=list)
+    wish_search_enabled: bool = True
+    wish_search_tool: str = "anysearch_search"
     manual_story_enabled: bool = False
     manual_story_cooldown_minutes: int = 10
     extra_cliche_names: list[str] = field(default_factory=list)
@@ -200,6 +202,8 @@ class PluginConfig:
         cfg.wish_max_length = _to_int(data.get("wish_max_length"), cfg.wish_max_length, 1, 200)
         cfg.wish_daily_limit = _to_int(data.get("wish_daily_limit"), cfg.wish_daily_limit, 1, 100)
         cfg.wish_sensitive_words = _to_str_list(data.get("wish_sensitive_words"))
+        cfg.wish_search_enabled = _to_bool(data.get("wish_search_enabled"), cfg.wish_search_enabled)
+        cfg.wish_search_tool = _to_str(data.get("wish_search_tool"), cfg.wish_search_tool) or "anysearch_search"
         cfg.manual_story_enabled = _to_bool(data.get("manual_story_enabled"), cfg.manual_story_enabled)
         cfg.manual_story_cooldown_minutes = _to_int(
             data.get("manual_story_cooldown_minutes"), cfg.manual_story_cooldown_minutes, 0, 1440

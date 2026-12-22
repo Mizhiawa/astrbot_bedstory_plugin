@@ -116,6 +116,18 @@
       "type": "string"
     }
   },
+  "wish_search_enabled": {
+    "description": "群友点名角色/专有名词时启用按需联网查背景",
+    "type": "bool",
+    "hint": "开启后，有群友点名且检测到已安装搜索工具时，模型会先判断是否需要查角色设定/口癖等细节以防 OOC；普通日常词不搜索，无搜索工具或搜索失败会自动跳过。",
+    "default": true
+  },
+  "wish_search_tool": {
+    "description": "灵感背景检索使用的 AstrBot LLM 工具名",
+    "type": "string",
+    "hint": "默认对接 astrbot_plugin_anysearch 的 anysearch_search；未安装或工具未激活时自动跳过。",
+    "default": "anysearch_search"
+  },
   "manual_story_enabled": {
     "description": "是否允许群友用「来个故事」点播临时短篇",
     "type": "bool",

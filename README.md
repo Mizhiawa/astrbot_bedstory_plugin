@@ -36,7 +36,7 @@ astrbot_bedstory_plugin/
 ├── generator.py           # LLM 调用封装、JSON 容错解析、校验与重试
 ├── renderer.py            # 极简开场（emoji + 标题 + 灵感标注）、合并转发多节点、纯文本降级
 ├── scheduler.py           # 时区调度、抖动、预生成、活跃顺延、截止线、清理
-└── tests/                 # 113 个单元测试（含 main 胶水层与清理规则）
+└── tests/                 # 116 个单元测试（含 main 胶水层与清理规则）
 ```
 
 ## 3. 核心行为说明
@@ -59,7 +59,7 @@ astrbot_bedstory_plugin/
 - 写死进 System Prompt：禁止纯恐怖/惊吓、重度烧脑悬疑、BE/虐心、学业与工作焦虑（挂科、考试、加班、裁员、DDL、内卷等）；允许轻度“小刀”与轻柔“微恐”，但必须无害、释然、温暖收尾。
 - 故事优先于氛围：每节围绕一个小事件展开（想要/发现 → 行动/相遇 → 小变化/小转折 → 情绪落地），用动作、对白和选择推动；环境与白描点到为止，不连续堆叠静态景物。
 - **灵感优先 vs 自由发散双模式**（告别“主角/场景/物件”三连抽的命题拼贴感）：
-  - **有群友点名时**：`<wishes>` 是绝对核心（XML 转义，不带投喂者昵称 `from`），不塞随机起跳词或额外视角框死发挥，风格仅作软参考，让人物、场景和情节围绕群友点名自由生长；单篇最多取 1 条、中篇最多 2 条。
+  - **有群友点名时**：`<wishes>` 是绝对核心（XML 转义，不带投喂者昵称 `from`），不塞随机起跳词或额外视角框死发挥，风格仅作软参考，让人物、场景和情节围绕群友点名自由生长；单篇最多取 1 条、中篇最多 2 条。若安装了搜索工具（默认对接 `astrbot_plugin_anysearch` 的 `anysearch_search`）且开启 `wish_search_enabled`，会在主生成前做一次极轻的按需背景查询：普通词跳过，具体角色/作品/小众设定才搜 1–2 次并提炼 80–180 字防 OOC 速记放进 `<wish_reference>`，未安装或失败均静默降级。
   - **无群友点名时**：采用“三合一”防均值回归机制——① JSON 最前面 `_plan` 内部构思要求先划掉脑中第一个常规睡前点子、再从两个跨领域新切面里二选一；② 从 `seeds.json` 的 180 个中性日常起跳词（`sparks`）中抽 1 个作为联想起点（不要求硬塞原词，按群冷却最近 24 个）；③ 每篇可选归档 2–4 个意象/母题词（`motifs`，兼容老库自动加列迁移），后续自动作为近期 Tabu 避重列表喂回给模型。
 - 正文每节 3–4 个均衡自然段（硬性至少 2 段），按推荐区间动态引导（默认 400–600 字，硬性校验 300–800 字，去空白字符）；先 `_plan` 后 `parts` 再起 `title` / `summary` / `motifs`，`_plan` 不落库不展示；中篇 2/3 节按节数给出分节弧线，非终节温热收尾，且不写死具体日期/星期以免跨天连载穿帮。
 - 生成失败仅在校验失败（`StoryValidationError`）时追加修正反馈，网络/超时重试不污染 Prompt。
@@ -154,6 +154,8 @@ astrbot_bedstory_plugin/
 | `wish_max_length` | `30` | 单条灵感最大字数 |
 | `wish_daily_limit` | `2` | 每人每日许愿次数上限 |
 | `wish_sensitive_words` | `[]` | 自定义敏感词黑名单 |
+| `wish_search_enabled` | `true` | 有群友点名具体角色/专有名词时，是否按需联网查背景防 OOC（普通词不搜，失败静默跳过） |
+| `wish_search_tool` | `"anysearch_search"` | 灵感背景检索使用的 AstrBot LLM 工具名（默认对接 `astrbot_plugin_anysearch`） |
 | `manual_story_enabled` | `false` | 「来个故事」总开关 |
 | `manual_story_cooldown_minutes` | `10` | 手动点播按群冷却 |
 | `extra_cliche_names` / `extra_cliche_tropes` | `[]` | 追加 AI 味名字/套路黑名单 |
@@ -233,7 +235,7 @@ astrbot_bedstory_plugin/
 
 ```bash
 python -m pytest -q
-# 113 passed
+# 116 passed
 ```
 
 测试不依赖 AstrBot 运行环境（`tests/conftest.py` 提供标准库 `asyncio.run` 的协程测试垫片），覆盖：

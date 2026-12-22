@@ -94,6 +94,8 @@ ModelCaller = Callable[[str, str, str], Awaitable[str]]
 PersonaProvider = Callable[[str], Awaitable[str | None]]
 BotIdentityProvider = Callable[[str, str], Awaitable[tuple[str, str]]]
 SendChain = Callable[[str, Any], Awaitable[Any]]
+SearchTool = Callable[[str, int], Awaitable[str | None]]
+SearchToolProvider = Callable[[], SearchTool | None]
 
 
 class BedtimeScheduler:
@@ -110,6 +112,7 @@ class BedtimeScheduler:
         activity: ActivityWindow | None = None,
         persona_provider: PersonaProvider | None = None,
         bot_identity_provider: BotIdentityProvider | None = None,
+        search_tool_provider: SearchToolProvider | None = None,
         clock: Callable[[], datetime] | None = None,
         rng: random.Random | None = None,
         logger: logging.Logger | None = None,
@@ -124,6 +127,7 @@ class BedtimeScheduler:
         self.activity = activity or ActivityWindow()
         self.persona_provider = persona_provider
         self.bot_identity_provider = bot_identity_provider
+        self.search_tool_provider = search_tool_provider
         self.tz = get_timezone(config.timezone)
         self._clock = clock or (lambda: datetime.now(self.tz))
         self.rng = rng or random.Random()
@@ -621,6 +625,14 @@ class BedtimeScheduler:
         async def _call(system_prompt: str, user_prompt: str) -> str:
             return await self.call_model(umo, system_prompt, user_prompt)
 
+        search_tool: SearchTool | None = None
+        if offered_wishes and self.config.wish_search_enabled and self.search_tool_provider is not None:
+            try:
+                search_tool = self.search_tool_provider()
+            except Exception:
+                self.logger.debug("获取灵感检索工具失败，跳过背景检索", exc_info=True)
+                search_tool = None
+
         result = await self.generator.generate(
             plan=story_plan,
             story_date=story_date,
@@ -628,6 +640,7 @@ class BedtimeScheduler:
             history=history,
             wishes=offered_wishes,
             call_model=_call,
+            search_tool=search_tool,
         )
         return result, story_plan
 

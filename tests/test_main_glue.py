@@ -522,3 +522,49 @@ async def test_main_glue_preview_and_formal_send_use_astrbot_components(tmp_path
     finally:
         await plugin.terminate()
         sys.modules.pop("astrbot_bedstory_plugin.main", None)
+
+
+@pytest.mark.asyncio
+async def test_main_glue_resolves_and_invokes_anysearch_tool_safely(tmp_path, monkeypatch):
+    main, plugin, ctx = install_fake_astrbot(monkeypatch, tmp_path)
+    try:
+        await plugin.initialize()
+        # 未安装搜索工具时返回 None，不触发多余调用
+        assert plugin._get_search_tool() is None
+
+        recorded: list[tuple[object, str, int]] = []
+
+        class FakeAnySearchTool:
+            name = "anysearch_search"
+            active = True
+            handler = None
+
+            async def run(self, event, query: str, max_results: int = 5, freshness: str = "") -> str:
+                recorded.append((event, query, max_results))
+                if query == "bad":
+                    return "错误：AnySearch request timed out."
+                return f"搜索结果：{query}"
+
+        tool = FakeAnySearchTool()
+
+        class FakeToolManager:
+            def get_func(self, name: str):
+                return tool if name == "anysearch_search" else None
+
+        ctx.get_llm_tool_manager = lambda: FakeToolManager()
+
+        search_fn = plugin._get_search_tool()
+        assert search_fn is not None
+        ok_text = await search_fn("丰川祥子 设定", 3)
+        assert ok_text == "搜索结果：丰川祥子 设定"
+        assert recorded == [(None, "丰川祥子 设定", 3)]
+
+        # AnySearch 返回错误文案时静默转为空字符串
+        assert await search_fn("bad", 3) == ""
+
+        # 工具被停用时返回 None
+        tool.active = False
+        assert plugin._get_search_tool() is None
+    finally:
+        await plugin.terminate()
+        sys.modules.pop("astrbot_bedstory_plugin.main", None)
