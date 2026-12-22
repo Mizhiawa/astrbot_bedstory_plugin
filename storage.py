@@ -59,6 +59,13 @@ def _row_to_series(row: sqlite3.Row | dict[str, Any] | None) -> dict[str, Any] |
     data["parts"] = _loads_json(data.get("parts_json"), [])
     data["contributors"] = _loads_json(data.get("contributors_json"), [])
     data["used_wish_ids"] = _loads_json(data.get("used_wish_ids_json"), [])
+    data["motifs"] = _loads_json(data.get("motifs_json"), [])
+    return data
+
+
+def _row_to_history(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
+    data = dict(row)
+    data["motifs"] = _loads_json(data.get("motifs_json"), [])
     return data
 
 
@@ -158,6 +165,7 @@ class Storage:
             parts_json TEXT NOT NULL,
             contributors_json TEXT NOT NULL DEFAULT '[]',
             used_wish_ids_json TEXT NOT NULL DEFAULT '[]',
+            motifs_json TEXT NOT NULL DEFAULT '[]',
             status TEXT NOT NULL DEFAULT 'active',
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
@@ -176,6 +184,7 @@ class Storage:
             genre TEXT NOT NULL,
             protagonist TEXT NOT NULL,
             summary TEXT NOT NULL,
+            motifs_json TEXT NOT NULL DEFAULT '[]',
             total_parts INTEGER NOT NULL,
             completed_at TEXT NOT NULL,
             UNIQUE(group_id, story_id)
@@ -249,8 +258,18 @@ class Storage:
             cur = self._conn.cursor()
             try:
                 cur.executescript(ddl)
+                self._ensure_column(cur, "active_series", "motifs_json", "TEXT NOT NULL DEFAULT '[]'")
+                self._ensure_column(cur, "story_history", "motifs_json", "TEXT NOT NULL DEFAULT '[]'")
             finally:
                 cur.close()
+
+    @staticmethod
+    def _ensure_column(cur: sqlite3.Cursor, table: str, column: str, definition: str) -> None:
+        """为老版本 SQLite 库平滑补列，不破坏已有数据。"""
+        cur.execute(f"PRAGMA table_info({table})")
+        existing = {row["name"] for row in cur.fetchall()}
+        if column not in existing:
+            cur.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
     # ------------------------------------------------------------------
     # 连接与元数据
@@ -293,6 +312,29 @@ class Storage:
                 "INSERT INTO meta(key, value) VALUES(?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (key, str(value)),
+            )
+
+    def get_recent_sparks(self, group_id: str) -> list[str]:
+        raw = self.get_meta(f"recent_sparks:{group_id}")
+        items = _loads_json(raw, [])
+        return [str(x).strip() for x in items if str(x or "").strip()]
+
+    def record_recent_spark(self, group_id: str, spark: str, max_items: int = 24) -> None:
+        cleaned = str(spark or "").strip()
+        if not cleaned:
+            return
+        key = f"recent_sparks:{group_id}"
+        with self._tx() as cur:
+            cur.execute("SELECT value FROM meta WHERE key = ?", (key,))
+            row = cur.fetchone()
+            items = _loads_json(row["value"], []) if row is not None else []
+            updated = [str(x).strip() for x in items if str(x or "").strip() and str(x).strip() != cleaned]
+            updated.append(cleaned)
+            updated = updated[-max(1, int(max_items)) :]
+            cur.execute(
+                "INSERT INTO meta(key, value) VALUES(?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, json.dumps(updated, ensure_ascii=False)),
             )
 
     # ------------------------------------------------------------------
@@ -633,14 +675,15 @@ class Storage:
                     }
                 )
 
+            motifs = [str(m).strip() for m in (story.get("motifs") or []) if str(m or "").strip()]
             cur.execute(
                 """
                 INSERT INTO active_series (
                     story_id, group_id, title, genre, protagonist, summary,
                     total_parts, current_part, intro_hook, parts_json,
-                    contributors_json, used_wish_ids_json, status,
+                    contributors_json, used_wish_ids_json, motifs_json, status,
                     created_at, updated_at, completed_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'active', ?, ?, NULL)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, 'active', ?, ?, NULL)
                 """,
                 (
                     sid,
@@ -654,6 +697,7 @@ class Storage:
                     json.dumps(parts, ensure_ascii=False),
                     json.dumps(contributors, ensure_ascii=False),
                     json.dumps(actual_ids, ensure_ascii=False),
+                    json.dumps(motifs, ensure_ascii=False),
                     now_iso,
                     now_iso,
                 ),
@@ -748,13 +792,14 @@ class Storage:
                     """
                     INSERT INTO story_history (
                         group_id, story_id, title, genre, protagonist, summary,
-                        total_parts, completed_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        motifs_json, total_parts, completed_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(group_id, story_id) DO UPDATE SET
                         title = excluded.title,
                         genre = excluded.genre,
                         protagonist = excluded.protagonist,
                         summary = excluded.summary,
+                        motifs_json = excluded.motifs_json,
                         total_parts = excluded.total_parts,
                         completed_at = excluded.completed_at
                     """,
@@ -765,6 +810,7 @@ class Storage:
                         series["genre"],
                         series["protagonist"],
                         series["summary"],
+                        json.dumps(series.get("motifs") or [], ensure_ascii=False),
                         total_parts,
                         now_iso,
                     ),
@@ -847,10 +893,11 @@ class Storage:
         )
 
     def get_history(self, group_id: str, limit: int = 5) -> list[dict[str, Any]]:
-        return self._query_all(
+        rows = self._query_all(
             "SELECT * FROM story_history WHERE group_id = ? ORDER BY completed_at DESC, id DESC LIMIT ?",
             (str(group_id), int(limit)),
         )
+        return [_row_to_history(row) for row in rows]
 
     def get_history_for_avoid(
         self,
@@ -858,7 +905,7 @@ class Storage:
         cutoff_iso: str,
         limit: int = 15,
     ) -> list[dict[str, Any]]:
-        return self._query_all(
+        rows = self._query_all(
             """
             SELECT * FROM story_history
             WHERE group_id = ? AND completed_at >= ?
@@ -867,6 +914,7 @@ class Storage:
             """,
             (str(group_id), cutoff_iso, int(limit)),
         )
+        return [_row_to_history(row) for row in rows]
 
     # ------------------------------------------------------------------
     # 跳过 / 重置
@@ -898,9 +946,11 @@ class Storage:
                 """
                 INSERT INTO story_history (
                     group_id, story_id, title, genre, protagonist, summary,
-                    total_parts, completed_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(group_id, story_id) DO UPDATE SET completed_at = excluded.completed_at
+                    motifs_json, total_parts, completed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(group_id, story_id) DO UPDATE SET
+                    motifs_json = excluded.motifs_json,
+                    completed_at = excluded.completed_at
                 """,
                 (
                     group_id,
@@ -909,6 +959,7 @@ class Storage:
                     series["genre"],
                     series["protagonist"],
                     series["summary"],
+                    json.dumps(series.get("motifs") or [], ensure_ascii=False),
                     total_parts,
                     now_iso,
                 ),

@@ -1,4 +1,4 @@
-"""风格轮换、要素抽签、长短篇触发决策与冷却。"""
+"""风格轮换、起跳词与视角抽签、长短篇触发决策与冷却。"""
 
 from __future__ import annotations
 
@@ -7,15 +7,13 @@ import random
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 SEEDS_PATH = Path(__file__).resolve().parent / "pools" / "seeds.json"
 
 DEFAULT_TWO_PART_PROBABILITY = 0.65
 BACKLOG_BONUS = 0.03
 WEEKEND_MID_BONUS = 0.05
-EXPANDABLE_PROTAGONIST_BONUS = 0.02
-EXPANDABLE_SCENE_OR_OBJECT_BONUS = 0.02
 BACKLOG_THRESHOLD = 2
 
 
@@ -24,10 +22,8 @@ class StoryPlan:
     total_parts: int
     genre: str
     genre_desc: str
-    protagonist_seed: str
-    scene: str
-    object: str
-    perspective: str
+    spark: str = ""
+    perspective: str = ""
     mid_probability: float = 0.0
     mid_triggered: bool = False
     forced_short: bool = False
@@ -48,9 +44,9 @@ class Sampler:
         self.genres: list[dict[str, Any]] = list(self.seeds.get("genres") or [])
         if not self.genres:
             raise RuntimeError("pools/seeds.json 缺少 genres 风格池")
-        for key in ("protagonists", "scenes", "objects", "perspectives"):
+        for key in ("sparks", "perspectives"):
             if not self.seeds.get(key):
-                raise RuntimeError(f"pools/seeds.json 缺少 {key} 要素池")
+                raise RuntimeError(f"pools/seeds.json 缺少 {key} 词库")
 
     # ------------------------------------------------------------------
     # 抽签
@@ -85,31 +81,36 @@ class Sampler:
                 return genre
         return candidates[-1]
 
+    def pick_spark(
+        self,
+        *,
+        recent_sparks: Iterable[str] = (),
+        rng: random.Random,
+    ) -> str:
+        """从中性日常起跳词中随机选 1 个，优先避开最近用过的词。"""
+        all_sparks = list(self.seeds["sparks"])
+        recent = {str(item).strip() for item in recent_sparks if str(item or "").strip()}
+        candidates = [s for s in all_sparks if s not in recent]
+        if not candidates:
+            candidates = all_sparks
+        return str(rng.choice(candidates))
+
     def calculate_mid_probability(
         self,
         *,
         group_cfg: dict[str, Any],
         genre: dict[str, Any],
-        protagonist_seed: str,
-        scene: str,
-        obj: str,
         now_local: datetime,
         pending_wishes: int,
     ) -> float:
-        """基础权重 + 可展开题材/要素 + 灵感积压 >= 2 + 周五/周六加成。"""
-        base = float(group_cfg.get("mid_series_weight", 0.25) or 0.0)
+        """基础权重 + 题材可展开度 + 灵感积压 >= 2 + 周五/周六加成。"""
+        base = float(group_cfg.get("mid_series_weight", 0.20) or 0.0)
         p = base
         p += max(0.0, float(genre.get("expand_bonus", 0.0)))
         if int(pending_wishes) >= BACKLOG_THRESHOLD:
             p += BACKLOG_BONUS
         if self._is_weekend_slot(now_local):
             p += WEEKEND_MID_BONUS
-        if protagonist_seed in set(self.seeds.get("expandable_protagonists") or []):
-            p += EXPANDABLE_PROTAGONIST_BONUS
-        if scene in set(self.seeds.get("expandable_scenes") or []) or obj in set(
-            self.seeds.get("expandable_objects") or []
-        ):
-            p += EXPANDABLE_SCENE_OR_OBJECT_BONUS
         return max(0.0, min(1.0, p))
 
     def make_plan(
@@ -120,22 +121,18 @@ class Sampler:
         pending_wishes: int,
         rng: random.Random,
         force_total_parts: int | None = None,
+        recent_sparks: Iterable[str] = (),
     ) -> StoryPlan:
         genre = self.pick_genre(
             now_local=now_local,
             last_genre=str(group_cfg.get("last_genre") or ""),
             rng=rng,
         )
-        protagonist_seed = rng.choice(list(self.seeds["protagonists"]))
-        scene = rng.choice(list(self.seeds["scenes"]))
-        obj = rng.choice(list(self.seeds["objects"]))
-        perspective = rng.choice(list(self.seeds["perspectives"]))
+        spark = self.pick_spark(recent_sparks=recent_sparks, rng=rng)
+        perspective = str(rng.choice(list(self.seeds["perspectives"])))
         probability = self.calculate_mid_probability(
             group_cfg=group_cfg,
             genre=genre,
-            protagonist_seed=protagonist_seed,
-            scene=scene,
-            obj=obj,
             now_local=now_local,
             pending_wishes=pending_wishes,
         )
@@ -164,10 +161,8 @@ class Sampler:
             total_parts=total_parts,
             genre=str(genre.get("name", "")),
             genre_desc=str(genre.get("description", "")),
-            protagonist_seed=str(protagonist_seed),
-            scene=str(scene),
-            object=str(obj),
-            perspective=str(perspective),
+            spark=spark,
+            perspective=perspective,
             mid_probability=probability,
             mid_triggered=mid_triggered,
             forced_short=forced_short,

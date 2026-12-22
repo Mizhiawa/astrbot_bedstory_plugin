@@ -589,12 +589,14 @@ class BedtimeScheduler:
         force_total_parts: int | None = None,
     ):
         fresh_group = self.storage.get_group(group_id) or group_cfg or {}
+        recent_sparks = self.storage.get_recent_sparks(group_id)
         story_plan = self.sampler.make_plan(
             group_cfg=fresh_group,
             now_local=now_local,
             pending_wishes=pending_wishes_count,
             rng=self.rng,
             force_total_parts=force_total_parts,
+            recent_sparks=recent_sparks,
         )
         if offered_wishes is None:
             # 单篇篇幅短，最多聚焦 1 条灵感；中篇可自然承载 2 条，避免灵感被稀释成背景板
@@ -638,7 +640,7 @@ class BedtimeScheduler:
         group_id = str(group_cfg["group_id"])
         umo = str(group_cfg.get("unified_msg_origin") or "")
         pending = self.storage.pending_wishes(group_id)
-        result, _story_plan = await self._generate_story(
+        result, story_plan = await self._generate_story(
             group_id=group_id,
             umo=umo,
             now_local=now_local,
@@ -648,13 +650,17 @@ class BedtimeScheduler:
             group_cfg=group_cfg,
         )
         stamp = iso_dt(now_local)
+        used_wishes = result.story.get("used_wish_ids") or []
         series = self.storage.save_new_series(
             group_id=group_id,
             story=result.story,
-            used_wish_ids=result.story.get("used_wish_ids") or [],
+            used_wish_ids=used_wishes,
             story_date=str(plan["story_date"]),
             now_iso=stamp,
         )
+        # 仅在无灵感、实际使用了起跳词时记录冷却，不浪费/不干扰灵感故事
+        if not used_wishes and getattr(story_plan, "spark", ""):
+            self.storage.record_recent_spark(group_id, story_plan.spark)
         self.logger.info(
             "群 %s 预生成完成：《%s》%s 节（尝试 %s 次，使用灵感 %s 条）",
             group_id,

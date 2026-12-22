@@ -35,9 +35,10 @@ def group_cfg(**overrides):
 def test_seed_pool_dimensions_and_forbidden_words():
     sampler = Sampler()
     seeds = sampler.seeds
-    for key in ("protagonists", "scenes", "objects", "perspectives"):
-        assert len(seeds[key]) >= 25, key
-        assert len(set(seeds[key])) == len(seeds[key]), key
+    assert len(seeds["sparks"]) >= 120
+    assert len(set(seeds["sparks"])) == len(seeds["sparks"])
+    assert len(seeds["perspectives"]) >= 15
+    assert len(set(seeds["perspectives"])) == len(seeds["perspectives"])
     assert len(seeds["genres"]) >= 5
     assert all(g["name"] and g["weight"] > 0 and g["description"] for g in seeds["genres"])
 
@@ -45,12 +46,17 @@ def test_seed_pool_dimensions_and_forbidden_words():
     for forbidden in ("考试", "挂科", "加班", "裁员", "DDL", "内卷", "绩效", "排名", "求职"):
         assert forbidden not in blob
 
-    for subset_key, source_key in (
-        ("expandable_protagonists", "protagonists"),
-        ("expandable_scenes", "scenes"),
-        ("expandable_objects", "objects"),
-    ):
-        assert set(seeds[subset_key]).issubset(set(seeds[source_key]))
+
+def test_spark_cooldown_avoids_recent_sparks_and_falls_back_when_exhausted():
+    sampler = Sampler()
+    all_sparks = list(sampler.seeds["sparks"])
+    recent = all_sparks[:-1]
+    picked = sampler.pick_spark(recent_sparks=recent, rng=random.Random(1))
+    assert picked == all_sparks[-1]
+
+    # 全部进入冷却时回退到全池，不抛异常
+    fallback = sampler.pick_spark(recent_sparks=all_sparks, rng=random.Random(1))
+    assert fallback in all_sparks
 
 
 def test_cooldown_forces_short_even_when_base_weight_is_one():
@@ -106,9 +112,6 @@ def test_mid_probability_accumulates_configured_bonuses():
     base = sampler.calculate_mid_probability(
         group_cfg=group_cfg(mid_series_weight=0.25),
         genre=genre_zero,
-        protagonist_seed="普通主角",
-        scene="普通场景",
-        obj="普通物件",
         now_local=wed,
         pending_wishes=0,
     )
@@ -117,9 +120,6 @@ def test_mid_probability_accumulates_configured_bonuses():
     with_backlog = sampler.calculate_mid_probability(
         group_cfg=group_cfg(mid_series_weight=0.25),
         genre=genre_zero,
-        protagonist_seed="普通主角",
-        scene="普通场景",
-        obj="普通物件",
         now_local=wed,
         pending_wishes=2,
     )
@@ -129,9 +129,6 @@ def test_mid_probability_accumulates_configured_bonuses():
         p = sampler.calculate_mid_probability(
             group_cfg=group_cfg(mid_series_weight=0.25),
             genre=genre_zero,
-            protagonist_seed="普通主角",
-            scene="普通场景",
-            obj="普通物件",
             now_local=weekend,
             pending_wishes=0,
         )
@@ -139,9 +136,6 @@ def test_mid_probability_accumulates_configured_bonuses():
     assert sampler.calculate_mid_probability(
         group_cfg=group_cfg(mid_series_weight=0.25),
         genre=genre_zero,
-        protagonist_seed="普通主角",
-        scene="普通场景",
-        obj="普通物件",
         now_local=sun,
         pending_wishes=0,
     ) == pytest.approx(0.25)
@@ -149,21 +143,18 @@ def test_mid_probability_accumulates_configured_bonuses():
     rich = sampler.calculate_mid_probability(
         group_cfg=group_cfg(mid_series_weight=0.25),
         genre=genre_rich,
-        protagonist_seed="失眠的猫",
-        scene="雨夜的旧书店",
-        obj="一台总慢五分钟的旧闹钟",
         now_local=fri,
         pending_wishes=2,
     )
-    # 0.25 + genre .06 + backlog .03 + weekend .05 + protagonist .02 + obj .02
-    assert rich == pytest.approx(0.43)
+    # 0.25 + genre .06 + backlog .03 + weekend .05
+    assert rich == pytest.approx(0.39)
 
 
 def test_genre_rotation_avoids_last_genre_when_possible():
     sampler = Sampler()
     rng = random.Random(42)
     last = "治愈微童话"
-    for i in range(80):
+    for _ in range(80):
         plan = sampler.make_plan(
             group_cfg=group_cfg(last_genre=last, mid_series_weight=0.0),
             now_local=dt(2026, 12, 16, 23, 0),
@@ -191,8 +182,8 @@ def test_mid_ratio_stays_near_target_band_with_schema_default_weight():
         if plan.total_parts >= 2:
             mids += 1
     mid_ratio = mids / total
-    # 基础 0.20 叠加可展开题材/要素小额加成，整体仍落在 20%–40% 区间
-    assert 0.20 <= mid_ratio <= 0.40
-    assert 0.60 <= 1 - mid_ratio <= 0.80
+    # 基础 0.20 叠加题材小额加成，稳定落在目标 20%–35% 区间
+    assert 0.20 <= mid_ratio <= 0.35
+    assert 0.65 <= 1 - mid_ratio <= 0.80
     assert part_counts[2] > 0 and part_counts[3] > 0
     assert part_counts[2] > part_counts[3]

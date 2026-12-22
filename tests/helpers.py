@@ -88,6 +88,7 @@ def build_story_dict(
     part_chars: int = 420,
     paragraph_count: int = 3,
     recap: str = "上一节里，主角在旧书店遇见了一盏会呼吸的小灯，并答应陪它等到雨停。",
+    motifs: list[str] | None = None,
 ) -> dict[str, Any]:
     parts = []
     for i in range(1, int(total_parts) + 1):
@@ -104,6 +105,7 @@ def build_story_dict(
         "genre": genre,
         "protagonist": protagonist,
         "summary": summary,
+        "motifs": list(motifs if motifs is not None else ["旧灯", "雨夜"]),
         "total_parts": int(total_parts),
         "used_wish_ids": list(used_wish_ids or []),
         "parts": parts,
@@ -123,7 +125,7 @@ class AutoStoryResponder:
         parts_match = re.search(r"total_parts=(\d+)", user_prompt)
         parts = int(parts_match.group(1)) if parts_match else 1
         wish_ids = [int(x) for x in re.findall(r'<wish id="(\d+)"', user_prompt)]
-        genre_match = re.search(r"【指定风格】([^：\n<]+)", user_prompt)
+        genre_match = re.search(r"【(?:指定|参考)?风格】([^：\n<]+)", user_prompt)
         genre = genre_match.group(1).strip() if genre_match else "治愈微童话"
         index = (n - 1) % len(self.titles)
         title = self.titles[index] if n <= len(self.titles) else f"{self.titles[index]}·{n}"
@@ -184,7 +186,16 @@ class FixedPartSampler(Sampler):
         self.parts = int(parts)
         self.plans: list[Any] = []
 
-    def make_plan(self, *, group_cfg, now_local, pending_wishes, rng, force_total_parts=None):
+    def make_plan(
+        self,
+        *,
+        group_cfg,
+        now_local,
+        pending_wishes,
+        rng,
+        force_total_parts=None,
+        recent_sparks=(),
+    ):
         target = force_total_parts if force_total_parts is not None else self.parts
         plan = super().make_plan(
             group_cfg=group_cfg,
@@ -192,6 +203,7 @@ class FixedPartSampler(Sampler):
             pending_wishes=pending_wishes,
             rng=rng,
             force_total_parts=target,
+            recent_sparks=recent_sparks,
         )
         self.plans.append(plan)
         return plan

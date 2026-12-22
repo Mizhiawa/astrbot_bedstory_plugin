@@ -104,6 +104,27 @@ def _normalize_title(value: str) -> str:
     return title
 
 
+def _normalize_motifs(raw: Any, max_items: int = 5) -> list[str]:
+    """容错解析可选的 motifs 意象/母题标签，缺失或异常时不阻断生成。"""
+    if isinstance(raw, str):
+        items: list[Any] = [p for p in re.split(r"[,，、\n]+", raw) if p.strip()]
+    elif isinstance(raw, (list, tuple)):
+        items = list(raw)
+    else:
+        return []
+    motifs: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        text = re.sub(r"\s+", " ", str(item or "")).strip()
+        if not text or len(text) > 20 or text in seen:
+            continue
+        seen.add(text)
+        motifs.append(text)
+        if len(motifs) >= max_items:
+            break
+    return motifs
+
+
 def validate_story(
     data: Any,
     *,
@@ -225,11 +246,14 @@ def validate_story(
             }
         )
 
+    motifs = _normalize_motifs(data.get("motifs"))
+
     return {
         "title": title,
         "genre": genre,
         "protagonist": protagonist,
         "summary": summary,
+        "motifs": motifs,
         "total_parts": total_parts,
         "used_wish_ids": used_ids,
         "parts": normalized_parts,
@@ -265,6 +289,7 @@ class StoryGenerator:
             chapter_min_chars=self.config.chapter_min_chars,
             chapter_max_chars=self.config.chapter_max_chars,
             total_parts=expected_parts,
+            has_wishes=bool(wish_list),
         )
         base_user_prompt = build_user_prompt(
             plan,

@@ -79,11 +79,15 @@ async def test_single_story_deliver_archive_and_next_day_new_story(tmp_path):
         assert len(rt.recorder.messages) == 2
         assert len(rt.llm.calls) == 1
 
-        # 下一日预生成：避雷库带入上一篇标题，并生成新的故事
+        # 下一日预生成：避雷库带入上一篇标题与 motifs，且无灵感故事会记录 spark 冷却
+        assert len(rt.storage.get_recent_sparks(GROUP_ID)) == 1
+        first_spark = rt.storage.get_recent_sparks(GROUP_ID)[0]
         await rt.scheduler.tick(dt(2026, 12, 17, 22, 45))
         assert len(rt.llm.calls) == 2
         second_prompt = rt.llm.calls[1][2]
         assert f"《{first_title}》" in second_prompt
+        assert "旧灯、雨夜" in second_prompt
+        assert rt.sampler.plans[1].spark != first_spark
         second_active = rt.storage.get_active_series(GROUP_ID)
         assert second_active is not None
         assert second_active["story_id"] != first_story_id
@@ -745,3 +749,43 @@ async def test_time_commands_update_plan_and_validate_order(tmp_path):
         assert "致谢 @：关闭" in status
     finally:
         rt.close()
+
+
+def test_storage_migrates_legacy_db_missing_motifs_column(tmp_path):
+    import sqlite3
+    from astrbot_bedstory_plugin.storage import Storage
+
+    db_path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.executescript(
+        """
+        CREATE TABLE active_series (
+            story_id TEXT PRIMARY KEY, group_id TEXT NOT NULL, title TEXT NOT NULL,
+            genre TEXT NOT NULL, protagonist TEXT NOT NULL, summary TEXT NOT NULL,
+            total_parts INTEGER NOT NULL, current_part INTEGER NOT NULL DEFAULT 0,
+            intro_hook TEXT NOT NULL DEFAULT '', parts_json TEXT NOT NULL,
+            contributors_json TEXT NOT NULL DEFAULT '[]', used_wish_ids_json TEXT NOT NULL DEFAULT '[]',
+            status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL, completed_at TEXT
+        );
+        CREATE TABLE story_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, group_id TEXT NOT NULL, story_id TEXT NOT NULL,
+            title TEXT NOT NULL, genre TEXT NOT NULL, protagonist TEXT NOT NULL,
+            summary TEXT NOT NULL, total_parts INTEGER NOT NULL, completed_at TEXT NOT NULL,
+            UNIQUE(group_id, story_id)
+        );
+        INSERT INTO story_history (group_id, story_id, title, genre, protagonist, summary, total_parts, completed_at)
+        VALUES ('g1', 's0', '老故事', '治愈微童话', '猫', '旧梗概', 1, '2026-12-10T23:00:00+08:00');
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    storage = Storage(db_path)
+    try:
+        rows = storage.get_history("g1", 5)
+        assert len(rows) == 1
+        assert rows[0]["title"] == "老故事"
+        assert rows[0]["motifs"] == []
+    finally:
+        storage.close()
