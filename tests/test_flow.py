@@ -863,7 +863,17 @@ async def test_long_term_motifs_and_periodic_style_memo_refresh_flow(tmp_path):
         await rt.scheduler.tick(dt(2026, 12, 20, 23, 0))
         await rt.scheduler.tick(dt(2026, 12, 21, 22, 45))
         assert len(memo_calls) == 1
+        assert "<previous_memo>" not in memo_calls[0]
         assert "<style_memo>" in story_prompts[2]
         assert "深夜小店偶遇" in story_prompts[2]
+
+        # 再累计完结 2 篇（总共新增 3 篇达到 interval），下次刷新会把上一版 memo 传入做增量演化
+        await rt.scheduler.tick(dt(2026, 12, 21, 23, 0))
+        await rt.scheduler.tick(dt(2026, 12, 22, 22, 45))
+        await rt.scheduler.tick(dt(2026, 12, 22, 23, 0))
+        await rt.scheduler.tick(dt(2026, 12, 23, 22, 45))
+        assert len(memo_calls) == 2
+        assert "<previous_memo>" in memo_calls[1]
+        assert "深夜小店偶遇" in memo_calls[1]
     finally:
         rt.close()

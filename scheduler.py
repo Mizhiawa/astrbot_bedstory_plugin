@@ -653,6 +653,7 @@ class BedtimeScheduler:
                         refreshed = await generate_style_memo(
                             history=memo_history,
                             call_model=_call,
+                            previous_memo=memo_state["memo"],
                             logger=self.logger,
                         )
                         if refreshed is not None:

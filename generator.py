@@ -356,16 +356,17 @@ async def generate_style_memo(
     *,
     history: Iterable[Mapping[str, Any]],
     call_model: ModelCall,
+    previous_memo: str = "",
     max_memo_chars: int = 240,
     logger: logging.Logger | None = None,
 ) -> str | None:
-    """周期性自检近期故事的结构与套路惯性；失败返回 None（保留旧缓存），无明显惯性返回空字符串。"""
+    """周期性自检近期故事的结构与套路惯性（支持结合旧备忘增量演化）；失败返回 None（保留旧缓存）。"""
     items = [dict(item) for item in history]
     if not items:
         return ""
     log = logger or LOGGER
     try:
-        sys_prompt, user_prompt = build_style_memo_prompts(items)
+        sys_prompt, user_prompt = build_style_memo_prompts(items, previous_memo=previous_memo)
         raw = str(await call_model(sys_prompt, user_prompt) or "").strip()
     except Exception as exc:
         log.warning("[bedstory] 长期叙事惯性自检失败，保留旧缓存: %s", exc)
