@@ -337,6 +337,34 @@ class Storage:
                 (key, json.dumps(updated, ensure_ascii=False)),
             )
 
+    def get_style_memo(self, group_id: str) -> dict[str, Any]:
+        raw = self.get_meta(f"style_memo:{group_id}")
+        data = _loads_json(raw, {})
+        memo = str(data.get("memo") or "").strip()
+        try:
+            last_id = max(0, int(data.get("last_history_id") or 0))
+        except (TypeError, ValueError):
+            last_id = 0
+        return {
+            "memo": memo,
+            "last_history_id": last_id,
+            "updated_at": str(data.get("updated_at") or ""),
+        }
+
+    def save_style_memo(
+        self,
+        group_id: str,
+        memo: str,
+        last_history_id: int,
+        updated_at: str,
+    ) -> None:
+        payload = {
+            "memo": str(memo or "").strip(),
+            "last_history_id": max(0, int(last_history_id)),
+            "updated_at": str(updated_at or ""),
+        }
+        self.set_meta(f"style_memo:{group_id}", json.dumps(payload, ensure_ascii=False))
+
     # ------------------------------------------------------------------
     # group_configs
     # ------------------------------------------------------------------
@@ -915,6 +943,54 @@ class Storage:
             (str(group_id), cutoff_iso, int(limit)),
         )
         return [_row_to_history(row) for row in rows]
+
+    def count_history_after_id(self, group_id: str, after_id: int = 0) -> int:
+        row = self._query_one(
+            "SELECT COUNT(*) AS c FROM story_history WHERE group_id = ? AND id > ?",
+            (str(group_id), max(0, int(after_id))),
+        )
+        return int(row["c"]) if row else 0
+
+    def get_long_term_motifs(
+        self,
+        group_id: str,
+        cutoff_iso: str,
+        *,
+        min_count: int = 2,
+        limit: int = 8,
+        scan_limit: int = 120,
+    ) -> list[tuple[str, int]]:
+        """统计长期窗口内反复出现的高频意象/母题（单篇去重，按频次与近期度排序）。"""
+        rows = self._query_all(
+            """
+            SELECT motifs_json FROM story_history
+            WHERE group_id = ? AND completed_at >= ?
+            ORDER BY completed_at DESC, id DESC
+            LIMIT ?
+            """,
+            (str(group_id), cutoff_iso, max(1, int(scan_limit))),
+        )
+        counts: dict[str, int] = {}
+        first_seen: dict[str, int] = {}
+        for idx, row in enumerate(rows):
+            motifs = _loads_json(row.get("motifs_json"), [])
+            seen_in_story: set[str] = set()
+            for raw in motifs:
+                m = str(raw or "").strip()
+                if not m or m in seen_in_story:
+                    continue
+                seen_in_story.add(m)
+                counts[m] = counts.get(m, 0) + 1
+                if m not in first_seen:
+                    first_seen[m] = idx
+        threshold = max(2, int(min_count))
+        ranked = [
+            (motif, cnt)
+            for motif, cnt in counts.items()
+            if cnt >= threshold
+        ]
+        ranked.sort(key=lambda pair: (-pair[1], first_seen.get(pair[0], 0)))
+        return ranked[: max(1, int(limit))]
 
     # ------------------------------------------------------------------
     # 跳过 / 重置

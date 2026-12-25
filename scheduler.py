@@ -12,6 +12,7 @@ from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo
 
 from .config import PluginConfig, hhmm_to_minutes, normalize_hhmm
+from .generator import generate_style_memo
 from .renderer import StoryRenderer, make_story_view
 from .storage import (
     PLAN_SCHEDULED,
@@ -591,6 +592,7 @@ class BedtimeScheduler:
         pending_wish_rows: list[dict[str, Any]] | None = None,
         group_cfg: dict[str, Any] | None = None,
         force_total_parts: int | None = None,
+        allow_memo_refresh: bool = False,
     ):
         fresh_group = self.storage.get_group(group_id) or group_cfg or {}
         recent_sparks = self.storage.get_recent_sparks(group_id)
@@ -614,6 +616,15 @@ class BedtimeScheduler:
             cutoff,
             max(1, int(self.config.history_lookback_count)),
         )
+        long_term_cutoff = iso_dt(
+            now_local - timedelta(days=max(14, int(self.config.long_term_lookback_days)))
+        )
+        long_term_motifs = self.storage.get_long_term_motifs(
+            group_id,
+            long_term_cutoff,
+            min_count=2,
+            limit=8,
+        )
         persona_prompt = ""
         if self.persona_provider is not None:
             try:
@@ -624,6 +635,32 @@ class BedtimeScheduler:
 
         async def _call(system_prompt: str, user_prompt: str) -> str:
             return await self.call_model(umo, system_prompt, user_prompt)
+
+        style_memo = ""
+        memo_interval = max(0, int(self.config.long_term_memo_interval))
+        if memo_interval > 0:
+            memo_state = self.storage.get_style_memo(group_id)
+            style_memo = memo_state["memo"]
+            if allow_memo_refresh:
+                new_completed = self.storage.count_history_after_id(
+                    group_id, memo_state["last_history_id"]
+                )
+                if new_completed >= memo_interval:
+                    memo_history = self.storage.get_history_for_avoid(
+                        group_id, long_term_cutoff, limit=20
+                    )
+                    if memo_history:
+                        refreshed = await generate_style_memo(
+                            history=memo_history,
+                            call_model=_call,
+                            logger=self.logger,
+                        )
+                        if refreshed is not None:
+                            latest_id = max(int(item["id"]) for item in memo_history)
+                            self.storage.save_style_memo(
+                                group_id, refreshed, latest_id, iso_dt(now_local)
+                            )
+                            style_memo = refreshed
 
         search_tool: SearchTool | None = None
         if offered_wishes and self.config.wish_search_enabled and self.search_tool_provider is not None:
@@ -641,6 +678,8 @@ class BedtimeScheduler:
             wishes=offered_wishes,
             call_model=_call,
             search_tool=search_tool,
+            long_term_motifs=long_term_motifs,
+            style_memo=style_memo,
         )
         return result, story_plan
 
@@ -661,6 +700,7 @@ class BedtimeScheduler:
             pending_wishes_count=len(pending),
             pending_wish_rows=pending,
             group_cfg=group_cfg,
+            allow_memo_refresh=True,
         )
         stamp = iso_dt(now_local)
         used_wishes = result.story.get("used_wish_ids") or []

@@ -789,3 +789,81 @@ def test_storage_migrates_legacy_db_missing_motifs_column(tmp_path):
         assert rows[0]["motifs"] == []
     finally:
         storage.close()
+
+
+@pytest.mark.asyncio
+async def test_long_term_motifs_and_periodic_style_memo_refresh_flow(tmp_path):
+    import json
+    from helpers import build_story_dict
+    from astrbot_bedstory_plugin.storage import iso_dt
+
+    memo_calls: list[str] = []
+    story_prompts: list[str] = []
+
+    def responder(n: int, system_prompt: str, user_prompt: str) -> str:
+        if "<recent_stories>" in user_prompt:
+            memo_calls.append(user_prompt)
+            return "1. 最近多篇都是深夜小店偶遇，接下来多写白天出行或熟人互损。"
+        story_prompts.append(user_prompt)
+        return json.dumps(
+            build_story_dict(total_parts=1, title=f"新篇{n}", motifs=["早班车", "橘子"]),
+            ensure_ascii=False,
+        )
+
+    rt = make_runtime(
+        tmp_path,
+        parts=1,
+        config_overrides={"long_term_lookback_days": 90, "long_term_memo_interval": 3},
+        responder=responder,
+    )
+    try:
+        enable_and_plan(rt, dt(2026, 12, 20, 12, 0))
+        now = dt(2026, 12, 20, 22, 45)
+        # 写入 3 条 20–40 天前的历史（已滑出 14 天短期窗口，但仍在 90 天长期窗口内）
+        # 以及 1 条 120 天前的超期历史（不应计入长期高频）
+        rows = [
+            ("h1", "旧店一", ["雨夜", "雨夜", "便利店"], now - timedelta(days=40)),
+            ("h2", "旧店二", ["雨夜", "猫"], now - timedelta(days=30)),
+            ("h3", "旧店三", ["雨夜", "便利店"], now - timedelta(days=20)),
+            ("h0", "极旧", ["超期词", "超期词"], now - timedelta(days=120)),
+        ]
+        with rt.storage._tx() as cur:
+            for sid, title, motifs, ts in rows:
+                cur.execute(
+                    """INSERT INTO story_history
+                    (group_id, story_id, title, genre, protagonist, summary, motifs_json, total_parts, completed_at)
+                    VALUES (?, ?, ?, '治愈微童话', '老板', '深夜小店里来了一位沉默客人', ?, 1, ?)""",
+                    (GROUP_ID, sid, title, json.dumps(motifs, ensure_ascii=False), iso_dt(ts)),
+                )
+
+        # 验证长期高频统计：雨夜=3（单篇重复只计1次）、便利店=2；猫=1不入选；超期词滑出90天不入选
+        lt = rt.storage.get_long_term_motifs(
+            GROUP_ID, iso_dt(now - timedelta(days=90)), min_count=2, limit=8
+        )
+        assert lt == [("雨夜", 3), ("便利店", 2)]
+
+        # preview 读取长期高频但不触发 DB 写入式 memo 刷新
+        await rt.scheduler.preview(GROUP_ID, UMO, now=dt(2026, 12, 20, 20, 0))
+        assert memo_calls == []
+        assert "雨夜（3次）、便利店（2次）" in story_prompts[0]
+        assert "<style_memo>" not in story_prompts[0]
+
+        # 正式预生成：达到 interval=3，自动刷新 style_memo 并同时把元素+结构长期避雷喂给主生成
+        await rt.scheduler.tick(now)
+        assert len(memo_calls) == 1
+        assert len(story_prompts) == 2
+        assert "雨夜（3次）、便利店（2次）" in story_prompts[1]
+        assert "<style_memo>" in story_prompts[1]
+        assert "深夜小店偶遇" in story_prompts[1]
+        saved = rt.storage.get_style_memo(GROUP_ID)
+        assert saved["memo"].startswith("1. 最近多篇")
+        assert saved["last_history_id"] > 0
+
+        # 投递完成仅新增 1 篇（< interval=3），次日预生成直接复用缓存 memo，不再重复调用自检
+        await rt.scheduler.tick(dt(2026, 12, 20, 23, 0))
+        await rt.scheduler.tick(dt(2026, 12, 21, 22, 45))
+        assert len(memo_calls) == 1
+        assert "<style_memo>" in story_prompts[2]
+        assert "深夜小店偶遇" in story_prompts[2]
+    finally:
+        rt.close()

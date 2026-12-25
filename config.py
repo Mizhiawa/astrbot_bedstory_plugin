@@ -139,6 +139,8 @@ class PluginConfig:
     extra_cliche_tropes: list[str] = field(default_factory=list)
     history_lookback_days: int = 14
     history_lookback_count: int = 15
+    long_term_lookback_days: int = 90
+    long_term_memo_interval: int = 12
     bot_nickname: str = ""
     cleanup_time: str = "04:00"
     retention_series_days: int = 30
@@ -213,6 +215,12 @@ class PluginConfig:
 
         cfg.history_lookback_days = _to_int(data.get("history_lookback_days"), cfg.history_lookback_days, 1, 365)
         cfg.history_lookback_count = _to_int(data.get("history_lookback_count"), cfg.history_lookback_count, 1, 100)
+        cfg.long_term_lookback_days = _to_int(
+            data.get("long_term_lookback_days"), cfg.long_term_lookback_days, 14, 365
+        )
+        cfg.long_term_memo_interval = _to_int(
+            data.get("long_term_memo_interval"), cfg.long_term_memo_interval, 0, 100
+        )
         cfg.bot_nickname = _to_str(data.get("bot_nickname"), "")
 
         cfg.cleanup_time = normalize_hhmm(data.get("cleanup_time"), cfg.cleanup_time) or cfg.cleanup_time

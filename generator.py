@@ -11,6 +11,7 @@ from typing import Any, Awaitable, Callable, Iterable, Mapping
 from .config import PluginConfig
 from .pools.prompts import (
     build_retry_feedback,
+    build_style_memo_prompts,
     build_system_prompt,
     build_user_prompt,
     build_wish_distill_prompts,
@@ -351,6 +352,32 @@ async def research_wishes(
     return notes
 
 
+async def generate_style_memo(
+    *,
+    history: Iterable[Mapping[str, Any]],
+    call_model: ModelCall,
+    max_memo_chars: int = 240,
+    logger: logging.Logger | None = None,
+) -> str | None:
+    """周期性自检近期故事的结构与套路惯性；失败返回 None（保留旧缓存），无明显惯性返回空字符串。"""
+    items = [dict(item) for item in history]
+    if not items:
+        return ""
+    log = logger or LOGGER
+    try:
+        sys_prompt, user_prompt = build_style_memo_prompts(items)
+        raw = str(await call_model(sys_prompt, user_prompt) or "").strip()
+    except Exception as exc:
+        log.warning("[bedstory] 长期叙事惯性自检失败，保留旧缓存: %s", exc)
+        return None
+    if not raw or raw in {'""', "''", "无", "暂无", "空", "没有明显惯性"}:
+        return ""
+    if len(raw) > max_memo_chars:
+        raw = raw[:max_memo_chars].rstrip() + "…"
+    log.info("[bedstory] 长期叙事惯性自检已刷新（基于 %d 篇，%d 字）", len(items), len(raw))
+    return raw
+
+
 class StoryGenerator:
     """负责拼 Prompt、可选按需查背景、调用模型、解析校验与最多 max_retries 次重试。"""
 
@@ -367,6 +394,8 @@ class StoryGenerator:
         wishes: Iterable[Mapping[str, Any]],
         call_model: ModelCall,
         search_tool: SearchTool | None = None,
+        long_term_motifs: Iterable[tuple[str, int]] = (),
+        style_memo: str = "",
     ) -> GenerationResult:
         expected_parts = int(plan.total_parts)
         wish_list = [dict(w) for w in wishes]
@@ -393,6 +422,8 @@ class StoryGenerator:
             history=list(history),
             wishes=wish_list,
             wish_notes=wish_notes,
+            long_term_motifs=list(long_term_motifs),
+            style_memo=style_memo,
         )
         errors: list[str] = []
         last_validation_error = ""

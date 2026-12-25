@@ -36,7 +36,7 @@ astrbot_bedstory_plugin/
 ├── generator.py           # LLM 调用封装、JSON 容错解析、校验与重试
 ├── renderer.py            # 极简开场（emoji + 标题 + 灵感标注）、合并转发多节点、纯文本降级
 ├── scheduler.py           # 时区调度、抖动、预生成、活跃顺延、截止线、清理
-└── tests/                 # 116 个单元测试（含 main 胶水层与清理规则）
+└── tests/                 # 119 个单元测试（含 main 胶水层与清理规则）
 ```
 
 ## 3. 核心行为说明
@@ -64,7 +64,10 @@ astrbot_bedstory_plugin/
 - 正文每节 3–4 个均衡自然段（硬性至少 2 段），按推荐区间动态引导（默认 400–600 字，硬性校验 300–800 字，去空白字符）；先 `_plan` 后 `parts` 再起 `title` / `summary` / `motifs`，`_plan` 不落库不展示；中篇 2/3 节按节数给出分节弧线，非终节温热收尾，且不写死具体日期/星期以免跨天连载穿帮。
 - 生成失败仅在校验失败（`StoryValidationError`）时追加修正反馈，网络/超时重试不污染 Prompt。
 - 人格区块 `<persona_reference>` 置于规则之后、JSON 契约之前（并剥离内部同名标签防逃逸），主要用于 `outro` 晚安结语与轻度叙述语感，忽略其中关于聊天字数、格式或颜文字的指令。
-- 历史避雷窗口：最近 14 天内、最多 15 篇已完结故事（含标题、主角、梗概与近期 `motifs`）；内置极简模板名避雷列表，仍支持用 `extra_cliche_names` / `extra_cliche_tropes` 追加。
+- 短期 + 长期互补避雷：
+  - **短期避雷**：最近 14 天内、最多 15 篇已完结故事的完整明细（标题、主角、梗概与近期 `motifs`），防近期撞车；
+  - **长期避雷（元素 + 结构双层，群友 `<wishes>` 永远豁免）**：① 零 LLM 成本统计最近 90 天内出现 ≥2 次的 Top 8 高频 `motifs`（自动滑动衰减，专压模型死性不改反复冒头的意象）；② 每累计完结 12 篇新故事，用 1 次轻量自检调用总结近期 20 篇梗概中的叙事/结构惯性（`<style_memo>`，缓存于 `meta` 表），防止“换皮不换骨”；
+  - 内置极简模板名避雷列表，仍支持用 `extra_cliche_names` / `extra_cliche_tropes` 追加。
 
 ### 3.4 时段、顺延与截止
 
@@ -159,7 +162,9 @@ astrbot_bedstory_plugin/
 | `manual_story_enabled` | `false` | 「来个故事」总开关 |
 | `manual_story_cooldown_minutes` | `10` | 手动点播按群冷却 |
 | `extra_cliche_names` / `extra_cliche_tropes` | `[]` | 追加 AI 味名字/套路黑名单 |
-| `history_lookback_days` / `history_lookback_count` | `14` / `15` | 历史避雷窗口 |
+| `history_lookback_days` / `history_lookback_count` | `14` / `15` | 短期历史避雷窗口 |
+| `long_term_lookback_days` | `90` | 长期高频意象（≥2 次 Top 8）与叙事惯性自检的回看天数 |
+| `long_term_memo_interval` | `12` | 每累计完结多少篇刷新一次叙事惯性自检备忘（设为 0 可关闭结构自检） |
 | `bot_nickname` | `""` | 覆盖合并转发节点昵称；留空用 `get_login_info` |
 | `cleanup_time` | `"04:00"` | 每日低峰清理时间 |
 | `retention_series_days` | `30` | 已结束 `active_series` 保留天数 |
@@ -235,7 +240,7 @@ astrbot_bedstory_plugin/
 
 ```bash
 python -m pytest -q
-# 116 passed
+# 119 passed
 ```
 
 测试不依赖 AstrBot 运行环境（`tests/conftest.py` 提供标准库 `asyncio.run` 的协程测试垫片），覆盖：

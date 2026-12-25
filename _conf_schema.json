@@ -170,6 +170,18 @@
     "hint": "默认最近 15 篇。",
     "default": 15
   },
+  "long_term_lookback_days": {
+    "description": "长期避雷回看天数",
+    "type": "int",
+    "hint": "用于统计长期高频意象（出现 ≥2 次的 Top 8）与周期性叙事惯性自检，默认 90 天。",
+    "default": 90
+  },
+  "long_term_memo_interval": {
+    "description": "叙事惯性自检刷新间隔（篇数）",
+    "type": "int",
+    "hint": "每累计完结多少篇新故事，用 1 次轻量调用自检最近梗概里的结构/套路惯性并缓存；默认 12 篇，设为 0 可关闭结构自检（仍保留零成本的高频意象统计）。",
+    "default": 12
+  },
   "bot_nickname": {
     "description": "合并转发节点发送者昵称覆盖（可选）",
     "type": "string",
